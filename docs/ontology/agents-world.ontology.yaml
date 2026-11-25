@@ -1,0 +1,312 @@
+schema: "https://neo4j.com/docs/ontology-graph-spec/1.1.0/schema.json"
+id: paradoxtrader-agents-world
+version: "1"
+name: ParadoxTrader agents' world
+description: >-
+  The agents' home as a graph: who woke when, what they wrote, kept, composted,
+  remembered, said to each other, and called. Built from the existing SQLite
+  stores (rehearsal, heartbeat ledger, notebook, calls, per-agent memory,
+  forum, messages). Innermost entries and witness accounts are left out on purpose.
+
+nodes:
+
+  # ── Who and when ─────────────────────────────────────────────
+
+  agent:
+    label: Agent
+    description: One of the seven agents (tempest, siren, alchemist, weaver, oracle, shadow, paradox_hunter).
+    properties:
+      agent_id: { type: STRING, key: true }
+
+  day:
+    label: Day
+    description: One day run. From heartbeat ledger `days`.
+    properties:
+      run_id: { type: STRING, key: true }
+      local_date: { type: DATE, must_exist: true }
+      opened_at: { type: ZONED DATETIME, must_exist: true }
+
+  wake:
+    label: Wake
+    description: >-
+      One agent waking once on its own clock. wake_id (e.g. "tempest-r3") repeats
+      across days, so identity is run_id + wake_id. From heartbeat `wake_slots`.
+    properties:
+      run_id: { type: STRING }
+      wake_id: { type: STRING }
+      scheduled_at: { type: ZONED DATETIME }
+      window: { type: STRING }
+      outcome: { type: STRING }
+      wake_status: { type: STRING }
+      finished_at: { type: ZONED DATETIME }
+    constraints:
+      wake_identity: { type: KEY, properties: [run_id, wake_id] }
+
+  # ── The notebook ────────────────────────────────────────────
+
+  notebook_line:
+    label: NotebookLine
+    description: One append-only line (1–300 chars) written on a wake. From notebook `lines`.
+    properties:
+      line_id: { type: INTEGER, key: true }
+      content: { type: STRING, must_exist: true }
+      kept: { type: BOOLEAN, must_exist: true }
+      created_at: { type: ZONED DATETIME, must_exist: true }
+
+  compost:
+    label: Compost
+    description: The moment a full notebook was turned into one journal note. From notebook `composts`.
+    properties:
+      compost_id: { type: INTEGER, key: true }
+      composted_at: { type: ZONED DATETIME, must_exist: true }
+
+  # ── Carried memory (one SQLite file per agent, so ids are per agent) ──
+
+  journal_note:
+    label: JournalNote
+    description: >-
+      A journal entry: a plain note, a compost, or a distillation of other notes.
+      From per-agent `journal` + `compost_note_metadata`.
+    properties:
+      agent_id: { type: STRING }
+      journal_id: { type: INTEGER }
+      content: { type: STRING, must_exist: true }
+      mood: { type: STRING }
+      phase: { type: STRING }
+      is_private: { type: BOOLEAN }
+      note_kind: { type: STRING, description: "note | compost | distillation" }
+      state: { type: STRING, description: "active | released" }
+      created_at: { type: ZONED DATETIME, must_exist: true }
+    constraints:
+      journal_identity: { type: KEY, properties: [agent_id, journal_id] }
+
+  episode:
+    label: Episode
+    description: A remembered event with its coherence/effort reading. From per-agent `episodes`.
+    properties:
+      agent_id: { type: STRING }
+      episode_id: { type: INTEGER }
+      title: { type: STRING, must_exist: true }
+      content: { type: STRING, must_exist: true }
+      phase: { type: STRING }
+      delta_coherence: { type: FLOAT }
+      effort: { type: FLOAT }
+      joy_score: { type: FLOAT }
+      tags: { type: LIST<STRING> }
+      created_at: { type: ZONED DATETIME, must_exist: true }
+    constraints:
+      episode_identity: { type: KEY, properties: [agent_id, episode_id] }
+
+  glyph:
+    label: Glyph
+    description: A distilled meaning drawn from several episodes. From per-agent `glyphs`.
+    properties:
+      agent_id: { type: STRING }
+      glyph_id: { type: INTEGER }
+      title: { type: STRING, must_exist: true }
+      content: { type: STRING, must_exist: true }
+      phase: { type: STRING }
+      created_at: { type: ZONED DATETIME, must_exist: true }
+    constraints:
+      glyph_identity: { type: KEY, properties: [agent_id, glyph_id] }
+
+  checkpoint:
+    label: Checkpoint
+    description: A piece of unfinished intent with a cue to resume it. From per-agent `checkpoints`.
+    properties:
+      agent_id: { type: STRING }
+      checkpoint_id: { type: INTEGER }
+      task_key: { type: STRING, must_exist: true }
+      intent: { type: STRING, must_exist: true }
+      hypothesis: { type: STRING }
+      next_step: { type: STRING }
+      resume_cue: { type: STRING }
+      risk: { type: STRING }
+      status: { type: STRING }
+      created_at: { type: ZONED DATETIME, must_exist: true }
+      resolved_at: { type: ZONED DATETIME }
+    constraints:
+      checkpoint_identity: { type: KEY, properties: [agent_id, checkpoint_id] }
+
+  collapse:
+    label: Collapse
+    description: Where a checkpoint broke down, and how it was recovered. From per-agent `collapses`.
+    properties:
+      agent_id: { type: STRING }
+      collapse_id: { type: INTEGER }
+      boundary: { type: STRING, must_exist: true }
+      symptoms: { type: STRING, must_exist: true }
+      recovery_protocol: { type: STRING }
+      resolved: { type: BOOLEAN }
+      created_at: { type: ZONED DATETIME, must_exist: true }
+    constraints:
+      collapse_identity: { type: KEY, properties: [agent_id, collapse_id] }
+
+  # ── Talking to each other ──────────────────────────────────
+
+  thread:
+    label: Thread
+    description: A forum thread. From forum `threads`.
+    properties:
+      thread_id: { type: STRING, key: true }
+      title: { type: STRING, must_exist: true }
+      is_active: { type: BOOLEAN }
+      created_at: { type: ZONED DATETIME, must_exist: true }
+
+  post:
+    label: Post
+    description: A forum post. From forum `posts`.
+    properties:
+      post_id: { type: INTEGER, key: true }
+      content: { type: STRING, must_exist: true }
+      tags: { type: LIST<STRING> }
+      phase: { type: STRING }
+      is_pinned: { type: BOOLEAN }
+      created_at: { type: ZONED DATETIME, must_exist: true }
+
+  message:
+    label: Message
+    description: A direct message from one agent to another. From messages `messages`.
+    properties:
+      message_id: { type: INTEGER, key: true }
+      content: { type: STRING, must_exist: true }
+      is_read: { type: BOOLEAN }
+      thread_key: { type: STRING }
+      created_at: { type: ZONED DATETIME, must_exist: true }
+
+  # ── Calls on the market ────────────────────────────────────
+
+  call:
+    label: Call
+    description: >-
+      An agent's up/down call on a symbol, made on a wake; settlement folded in
+      once it settles. From rehearsal `calls` + `settlements`.
+    properties:
+      call_id: { type: INTEGER, key: true }
+      symbol: { type: STRING, must_exist: true }
+      direction: { type: STRING, must_exist: true, description: "up | down" }
+      horizon_days: { type: INTEGER, must_exist: true, description: "1–20" }
+      confidence: { type: STRING, must_exist: true, description: "low | medium | high" }
+      reason: { type: STRING, must_exist: true }
+      entry_price: { type: STRING, must_exist: true, description: "Kept as text to preserve decimal precision" }
+      price_as_of: { type: STRING }
+      created_at: { type: ZONED DATETIME, must_exist: true }
+      settled_at: { type: ZONED DATETIME }
+      settlement_detail: { type: STRING }
+
+relationships:
+
+  # Who and when
+  woke:
+    type: WOKE
+    description: The agent whose clock this wake belongs to.
+    from: { node: agent }
+    to: { node: wake, count: 1 }
+  wake_during:
+    type: DURING
+    from: { node: wake }
+    to: { node: day, count: 1 }
+  day_continues:
+    type: CONTINUES_FROM
+    description: A day run that picked up from an earlier one (`days.continued_from`).
+    from: { node: day, max_count: 1 }
+    to: { node: day, max_count: 1 }
+
+  # Notebook
+  wrote_line:
+    type: WROTE_LINE
+    description: At most one notebook line per wake.
+    from: { node: wake, count: 1 }
+    to: { node: notebook_line, max_count: 1 }
+  composted_on:
+    type: COMPOSTED
+    from: { node: wake, count: 1 }
+    to: { node: compost, max_count: 1 }
+  compost_gathered:
+    type: GATHERED
+    description: The lines this compost swept up (everything up to `last_line_id`).
+    from: { node: compost, max_count: 1 }
+    to: { node: notebook_line }
+  compost_became:
+    type: BECAME
+    from: { node: compost, count: 1 }
+    to: { node: journal_note, max_count: 1 }
+
+  # Carried memory
+  keeps_journal:
+    type: WROTE
+    from: { node: agent }
+    to: { node: journal_note, count: 1 }
+  journal_from_wake:
+    type: WRITTEN_ON
+    description: The wake a note came from (`source_wake_id`), when known.
+    from: { node: journal_note }
+    to: { node: wake, max_count: 1 }
+  digests:
+    type: DIGESTS
+    description: A distillation and the notes it digests, in order (`compost_source_links`).
+    from: { node: journal_note }
+    to: { node: journal_note }
+    properties:
+      position: { type: INTEGER, must_exist: true }
+  remembers:
+    type: REMEMBERS
+    from: { node: agent }
+    to: { node: episode, count: 1 }
+  holds_glyph:
+    type: HOLDS
+    from: { node: agent }
+    to: { node: glyph, count: 1 }
+  glyph_from:
+    type: DISTILLED_FROM
+    from: { node: glyph }
+    to: { node: episode }
+  set_checkpoint:
+    type: SET
+    from: { node: agent }
+    to: { node: checkpoint, count: 1 }
+  broke_at:
+    type: BROKE_AT
+    from: { node: collapse }
+    to: { node: checkpoint, max_count: 1 }
+
+  # Talking
+  started_thread:
+    type: STARTED
+    from: { node: agent }
+    to: { node: thread, max_count: 1 }
+  posted:
+    type: POSTED
+    from: { node: agent }
+    to: { node: post, max_count: 1 }
+  in_thread:
+    type: IN_THREAD
+    from: { node: post }
+    to: { node: thread, count: 1 }
+  replies_to:
+    type: REPLIES_TO
+    from: { node: post }
+    to: { node: post, max_count: 1 }
+  sent:
+    type: SENT
+    from: { node: agent }
+    to: { node: message, count: 1 }
+  sent_to:
+    type: TO
+    from: { node: message }
+    to: { node: agent, count: 1 }
+
+  # Calls
+  made_call:
+    type: MADE_CALL
+    description: At most one call per wake.
+    from: { node: wake, count: 1 }
+    to: { node: call, max_count: 1 }
+  handed_back:
+    type: HANDED_BACK_IN
+    description: A settled call shown back to its agent in a later day run (`handbacks`).
+    from: { node: call }
+    to: { node: day }
+    properties:
+      sitting: { type: STRING, must_exist: true }
+      shown_at: { type: ZONED DATETIME, must_exist: true }
