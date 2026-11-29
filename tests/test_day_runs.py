@@ -7,14 +7,15 @@ import socket
 import tempfile
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
-from api.rehearsal import _owner_wake
+from api.rehearsal import _owner_wake, _witness_account
 from core.runtime.rehearsal.continuity import owner_continuity
 from core.runtime.rehearsal.controller import RehearsalController
 from core.runtime.rehearsal.examples import ScriptedHTTP
 from core.runtime.rehearsal.home import continue_home, previous_run_ids
 from core.runtime.rehearsal.provider import OpenRouterTransport, validate_manifest
-from core.runtime.rehearsal.store import RehearsalConflict, RehearsalError, RehearsalStore
+from core.runtime.rehearsal.store import MAX_WAKES_PER_AGENT, RehearsalConflict, RehearsalError, RehearsalStore
 from core.runtime.rehearsal.witness import WitnessStore
 from tests.test_rehearsal_provider import manifest
 
@@ -157,6 +158,69 @@ class DayRunTests(unittest.TestCase):
         self.assertEqual(carried["status"], "available")
         self.assertTrue(all(item.get("earlier_run_id") == first for item in carried["excerpts"]))
 
+    def test_the_witness_keeps_writing_through_a_full_day_of_moves(self):
+        # A day stores each move as its own round, up to MAX_WAKES_PER_AGENT.
+        # The witness was written for two rounds and went silent from round 3.
+        day = self.store.prepare(day_manifest(wakes=MAX_WAKES_PER_AGENT, budget="100.00"))["run_id"]
+        for number in range(1, MAX_WAKES_PER_AGENT + 1):
+            controller = self.controller(day)
+            self.assertEqual(controller.run_wake("oracle")["status"], "completed")
+            self.assertEqual(controller.witness_errors, [], f"oracle-r{number}")
+        witness = WitnessStore(self.store.safe_run_file(day, "witness.sqlite3"))
+        accounts = witness.list_accounts("oracle", limit=20)
+        self.assertEqual(accounts["total"], MAX_WAKES_PER_AGENT)
+        latest = accounts["accounts"][0]
+        self.assertIn(f"oracle-r{MAX_WAKES_PER_AGENT}: selected", latest["content"])
+        # The dashboard's witness page serves the account for the day's last move.
+        served = _witness_account(latest, "oracle")
+        self.assertEqual(served["content"], latest["content"])
+        self.assertEqual(len(served["source_refs"]), len(latest["source_refs"]))
+
+    def test_the_whole_day_snapshot_holds_every_wake_and_request(self):
+        day = self.store.prepare(day_manifest())["run_id"]
+        for _ in range(3):  # 21 wakes and their requests: more than one two-round rehearsal.
+            for owner in OWNERS:
+                self.controller(day).run_wake(owner)
+        self.assertEqual(self.store.close_day(day)["status"], "completed")
+        snapshot = self.store.get_witness_snapshot(day)
+        self.assertEqual(len(snapshot["jobs"]), 21)
+        self.assertEqual(len(snapshot["requests"]), self.store.list_requests(day)["total"])
+        self.assertGreater(len(snapshot["requests"]), 28)
+        served = _witness_account(WitnessStore(self.store.safe_run_file(day, "witness.sqlite3")).record(
+            snapshot, scope="steward", operation_key="whole-day"), "steward")
+        self.assertIn("Wake outcomes: completed=21.", served["content"])
+
+    def test_the_steward_account_of_a_full_seven_agent_day_is_served(self):
+        # Built directly: 7 x 120 moves through the controller would take far too long.
+        # Each move has its two requests and a journal or call record, as real moves do.
+        run_id = str(uuid4())
+        jobs, requests = [], []
+        for owner in OWNERS:
+            for number in range(1, MAX_WAKES_PER_AGENT + 1):
+                wake = f"{owner}-r{number}"
+                record = {"kind": "call", "id": str(uuid4())} if number % 2 else {"kind": "journal", "id": len(jobs) + 1}
+                jobs.append({"wake_id": wake, "agent_id": owner, "round": number, "status": "completed", "action": "journal",
+                             "failure_code": None, "request_count": 2, "record_refs": [record],
+                             "decision_context": None, "choice_committed": True})
+                requests += [{"request_id": str(uuid4()), "wake_id": wake, "agent_id": owner, "activity": "choice",
+                              "dispatched": 1, "outcome": "success", "failure_code": None} for _ in range(2)]
+        snapshot = {"schema_version": 1, "owner": None, "jobs": jobs, "requests": requests,
+                    "run": {"run_id": run_id, "mode": "offline", "status": "completed", "created_at": None,
+                            "started_at": None, "ended_at": None, "prepared_owners": list(OWNERS)}}
+        witness = WitnessStore(Path(self.temp.name) / "steward" / "witness.sqlite3")
+        account = witness.record(snapshot, scope="steward", operation_key="full-day")
+        self.assertGreater(len(account["source_refs"]), 2521)  # 1 run + 840 wakes + 1,680 requests, then records.
+        served = _witness_account(account, "steward")
+        self.assertEqual(len(served["source_refs"]), len(account["source_refs"]))
+        self.assertIn("Wake outcomes: completed=840.", served["content"])
+
+    def test_an_agents_account_with_a_call_is_served(self):
+        call = {"kind": "call", "id": str(uuid4()), "agent_id": "oracle"}
+        account = {"id": str(uuid4()), "scope": "oracle", "author": "witness", "method": "mechanical",
+                   "content": "oracle-r3: selected call; outcome: completed.", "created_at": "2026-11-25T10:00:00+00:00",
+                   "source_digest": "a" * 64, "source_refs": [{"kind": "wake", "id": "oracle-r3", "agent_id": "oracle"}, call]}
+        self.assertEqual(_witness_account(account, "oracle")["source_refs"][1], call)
+
     def test_rehearsals_are_unchanged_and_the_kinds_do_not_mix(self):
         rehearsal = self.store.prepare(manifest())["run_id"]
         self.assertNotIn("kind", self.store.get_manifest(rehearsal))
@@ -195,6 +259,19 @@ class DayRunTests(unittest.TestCase):
                             ("siren", "tempest-r1"), ("siren", "siren-r1x"), ("shadow", "shadow-r")):
             with self.subTest(wake=wake):
                 self.assertFalse(_owner_wake(owner, wake))
+
+    def test_day_runs_use_day_rules_and_rehearsals_keep_session_rules(self):
+        from core.runtime.rehearsal.controller import DAY_RULES, SESSION_RULES, snapshot_profiles
+        rehearsal_id = self.store.prepare(manifest())["run_id"]
+        day_id = self.store.prepare(day_manifest())["run_id"]
+        snapshot_profiles(self.store, rehearsal_id)
+        snapshot_profiles(self.store, day_id)
+        rehearsal_prompt = (self.store.run_path(rehearsal_id) / "profiles" / "tempest_prompt.txt").read_text(encoding="utf-8")
+        day_prompt = (self.store.run_path(day_id) / "profiles" / "tempest_prompt.txt").read_text(encoding="utf-8")
+        self.assertIn(SESSION_RULES, rehearsal_prompt)
+        self.assertIn(DAY_RULES, day_prompt)
+        self.assertNotIn("no\nportfolio, paper portfolio, broker/account access, market/news/feed evidence", day_prompt)
+        self.assertNotIn("market/news/feed evidence", day_prompt)
 
 
 if __name__ == "__main__":

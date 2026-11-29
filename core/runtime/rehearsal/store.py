@@ -24,6 +24,7 @@ from core.usage.pricing import (decimal_add as _decimal_add, decimal_text as _de
 
 from .calls import CALL_FIELDS, CALL_OPTIONS, validate_call_fields
 from .notebook import validate_line
+from .left_off import validate_next
 
 AGENT_IDS = OWNERS = (
     "tempest", "siren", "alchemist", "weaver", "oracle", "shadow", "paradox_hunter",
@@ -54,9 +55,14 @@ DEFAULT_LIMITS = {
 MAX_WAKES_PER_AGENT = 120
 DAY_MAX_OUTPUT_TOKENS = 3000  # Day runs only; full rehearsals keep DEFAULT_LIMITS.
 DAY_MAX_INPUT_BYTES = 48000  # Day runs only, as above; matches provider.DAY_MAX_INPUT_BYTES.
+# The frozen page also stores structured market evidence for sealing and replay.
+MAX_PRIVATE_CONTEXT_CHARS = DAY_MAX_INPUT_BYTES + 16000
 LIMIT_CAPS = {**DEFAULT_LIMITS, "wakes_per_agent": MAX_WAKES_PER_AGENT,
               "max_requests": 2 * MAX_WAKES_PER_AGENT * 7, "max_output_tokens": DAY_MAX_OUTPUT_TOKENS,
               "max_input_bytes": DAY_MAX_INPUT_BYTES}
+# The witness snapshot holds a whole run: every owner's rounds and every request.
+# These match the bounds core.runtime.rehearsal.witness checks a snapshot against.
+WITNESS_MAX_JOBS = len(OWNERS) * MAX_WAKES_PER_AGENT
 RUN_KINDS = ("rehearsal", "day")
 _SAFE = re.compile(r"[a-zA-Z0-9_.:-]{1,128}\Z")
 _LABEL = re.compile(r"[a-zA-Z0-9_.:/+@ -]{1,128}\Z")
@@ -68,7 +74,7 @@ _FINISH_REASONS = frozenset({"stop", "length", "tool_calls", "content_filter", "
 _INPUT_PROTOCOL_BYTES, _INPUT_MESSAGE_BYTES = 2048, 128
 _RUN_FILES = frozenset({
     "control.sqlite3", "usage.sqlite3", "trade_queue.sqlite3", "calls.sqlite3", "notebook.sqlite3",
-    "library.sqlite3",
+    "left_off.sqlite3", "library.sqlite3",
     "witness.sqlite3", "library_corpus.json", "library_research_corpus.json", "library_research.sqlite3",
     "profiles/snapshot.json", "home.json",
     *(f"profiles/{owner}_{kind}.json" for owner in OWNERS for kind in ("soul", "living")),
@@ -382,7 +388,7 @@ def _validate_manifest(raw):
 
 def _choice(value):
     allowed = {"action", "query", "room", "journal_mode", "channels", "source_ids", "release", "name",
-               "remember", *CALL_FIELDS}
+               "remember", "next", *CALL_FIELDS}
     if (not isinstance(value, dict) or set(value) - allowed
             or not isinstance(value.get("action"), str) or value["action"] not in CHOICE_ACTIONS):
         raise RehearsalError("invalid choice")
@@ -395,6 +401,11 @@ def _choice(value):
             validate_line(value["remember"])
         except ValueError:
             raise RehearsalError("invalid notebook line") from None
+    if "next" in value:
+        try:
+            validate_next(value["next"])
+        except ValueError:
+            raise RehearsalError("invalid next line") from None
     name = value.get("name")
     if (value["action"] == "skill") != ("name" in value) or ("name" in value and (
             not isinstance(name, str) or not 1 <= len(name) <= 64
@@ -913,11 +924,13 @@ class RehearsalStore:
                 + context + ",json_extract(choice,'$.journal_mode') AS journal_mode,"
                 "json_extract(choice,'$.channels') AS channels,"
                 "CASE WHEN choice IS NULL THEN 0 ELSE 1 END AS choice_committed "
-                "FROM jobs" + where + " ORDER BY round,rowid LIMIT 14", args).fetchall()
+                "FROM jobs" + where + " ORDER BY round,rowid LIMIT ?", (*args, WITNESS_MAX_JOBS)).fetchall()
             jobs = []
             for item in rows:
+                # A day run stores each move as its own round, up to MAX_WAKES_PER_AGENT;
+                # a two-round rehearsal is the small case of the same bound.
                 if (item["agent_id"] not in OWNERS or type(item["round"]) is not int
-                        or item["round"] not in (0, 1, 2)
+                        or not 0 <= item["round"] <= MAX_WAKES_PER_AGENT
                         or item["wake_id"] != f"{item['agent_id']}-r{item['round']}"):
                     raise RehearsalConflict("job owner linkage is invalid")
                 job = {field: item[field] for field in ("wake_id", "agent_id", "round", "status", "action", "failure_code", "request_count")}
@@ -931,7 +944,7 @@ class RehearsalStore:
                 jobs.append(job)
             requests = [dict(item) for item in connection.execute(
                 "SELECT request_id,wake_id,agent_id,activity,dispatched,outcome,failure_code "
-                "FROM requests" + where + " ORDER BY rowid LIMIT 28", args)]
+                "FROM requests" + where + " ORDER BY rowid LIMIT ?", (*args, LIMIT_CAPS["max_requests"]))]
             return {"schema_version": 1, "owner": owner, "run": run,
                     "jobs": jobs, "requests": requests}
 
@@ -1110,7 +1123,7 @@ class RehearsalStore:
         # A local storage bound only; what reaches the model is bounded by
         # max_input_bytes, which clips continuity to fit. Room for the
         # market window, headlines and posts beside the full continuity.
-        private = _bounded_json(private_context, "private context", 16000)
+        private = _bounded_json(private_context, "private context", MAX_PRIVATE_CONTEXT_CHARS)
         # Work on the validated frozen values, not caller-owned mutable objects.
         metadata, private_context = json.loads(serialized), json.loads(private)
         with self._connection(run_id, write=True) as connection:
