@@ -1,6 +1,6 @@
 # Where I left off, and all six moves
 
-Status: draft, revised with the owner's answers (2026-11-29). Nothing is built yet.
+Status: approved by the owner (2026-11-29). Phase 1 built in `build/left-off-next`.
 Inspired by the owner's "Memory Architecture for a Living Digital Ecosystem" (checkpoints and collapse events).
 
 ## In plain words
