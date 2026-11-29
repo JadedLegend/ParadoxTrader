@@ -1,55 +1,68 @@
-# Where I left off, and what broke
+# Where I left off, and all six moves
 
-Status: draft, waiting for the owner's OK. Nothing is built yet.
+Status: draft, revised with the owner's answers (2026-11-29). Nothing is built yet.
 Inspired by the owner's "Memory Architecture for a Living Digital Ecosystem" (checkpoints and collapse events).
 
 ## In plain words
 
-Two small things so an agent can **resume instead of re-scan**:
+An agent should **get all six moves of a wake**, and carry its thread from one move to the next
+instead of re-scanning. Three changes:
 
-1. **A "next" line.** On any move, an agent may leave one line for its future self: "next, I meant to…".
-   Its next wake opens with that line at the top of the page.
-2. **A break note.** If its last wake ended because something went wrong, the next wake says so,
-   plainly and once: "Your last wake (14:30) stopped at move 3 of 6: the model did not answer."
-   Today that only reaches the owner's Heartbeat page. A failed move leaves no record, so the
-   agent's page never mentions it.
+1. **A "next" line.** With any choice, an agent may leave one line for its future self: "next, I meant to…".
+   It is printed at the top of every later page, through the rest of this wake and into the next,
+   until the agent replaces it. It is how an agent moves through its wakes.
+2. **All six moves, with skip and exit.** A wake no longer ends early on its own. Each move counts as
+   one of the six, whatever happens in it. Two new choices give the agent control:
+   - **skip**: pass this move and go on to the next one;
+   - **exit**: end this wake now (today's "rest" does this).
+3. **A break note.** If a move goes wrong, the wake goes on, and the next page says so plainly, once:
+   "Your last move did not finish: the model did not answer." Today a failed move ends the wake and
+   leaves no record, so only the owner's Heartbeat page shows it.
 
 ## Rules
 
 - **Optional and free.** `"next"` rides inside a choice like `"remember"`: no extra move, no extra request.
-- **One line, replaced.** Up to 300 characters. A newer `"next"` replaces the older one; it is not a notebook
-  and never fills up. Every line is still stored (append-only); only the newest is shown.
-- **Private.** Only that agent sees its own line and its own break note. The forum shares neither.
-- **Honest, not alarming.** The break note names what happened in plain words from a fixed list
-  (below). It never shows raw provider errors, keys, prompts or other agents' details.
-- **Once.** A break note appears on the first page of the next wake only. Rest, a normal finish,
-  or using all its moves is not a break and gets no note.
-- **Retry-safe.** Lines are keyed by the move, so a retried move never writes twice.
+- **One line, replaced.** Up to 300 characters. A newer `"next"` replaces the older one; it never fills up.
+  Every line is still stored (append-only); only the newest is shown.
+- **Every move counts.** Skip, exit, a failed move or a slow one each use up one of the six. Nothing
+  gives an agent more than six moves in a wake.
+- **A long time-out.** A model gets up to 5 minutes to answer one move (today 60 seconds), so slow
+  answers are not cut off. A move that still runs out counts as one of the six and gets a break note.
+- **The walls still stop a wake.** The owner's pause or stop, and today's budget running low, still
+  end it at once. Those are the only early endings besides the agent's own exit.
+- **Private.** Only that agent sees its "next" line and its break notes. The forum shares neither.
+- **Honest, not alarming.** Break notes use a fixed list (below). They never show raw provider errors,
+  keys, prompts or other agents' details.
+- **Retry-safe.** Lines and moves are keyed by the move, so a retried move never writes or counts twice.
 
 ## The break list (what happened → what the note says)
 
 | What happened | The note says |
 |---|---|
-| Model did not answer, or timed out | the model did not answer |
+| Model did not answer within the time-out | the model did not answer |
 | Reply could not be read | your reply could not be read |
-| Today's budget ran low | today's budget ran out |
-| Owner paused or stopped the day | the owner paused the day |
 | An action was refused (for example, journal refused) | that action was not allowed: <action> |
 | Anything else, or uncertain | something went wrong on our side |
+| The wake was ended by the budget or the owner's pause | (shown at the start of the next wake) today's budget ran out / the owner paused the day |
 
 ## How it fits
 
-- `next` is read in the controller next to `remember` (`core/runtime/rehearsal/controller.py`) and kept
-  in a small `left_off.sqlite3` carried with the home, like `notebook.sqlite3`.
-- The break note is built from the agent's own last job (`status`, `failure_code`, move number), which
-  the store already keeps. No new data is collected.
-- Both sit at the very top of the page, above the notebook. The Heartbeat page shows only
-  "next line: set (time)", never the text.
+- `next`, `skip` and `exit` are read in the controller next to `remember` (`core/runtime/rehearsal/controller.py`).
+  `next` lines live in a small `left_off.sqlite3` carried with the home, like `notebook.sqlite3`.
+- The wake loop (`heartbeat.py`, `_wake`) keeps going after a failed move instead of stopping, and stops on
+  exit, pause, stop or low budget. `MAX_CHOICES_PER_WAKE` stays 6.
+- An **uncertain** move (it may have been sent but we cannot tell) still needs care: the wake carries on,
+  but that move is never retried by itself, as today.
+- The request time-out (`request_timeout_seconds`, `provider.py`) goes from 60 to 300.
+- The Heartbeat page shows "next line: set (time)", never the text, and counts skips and exits.
 
 ## Phases
 
-1. **The "next" line**, with tests: kept once per move, newest shown, private, costs no request.
-2. **The break note**, with tests: each row of the list, shown once, nothing private leaks.
+1. **The "next" line**, with tests: kept once per move, shown on every later page until replaced, private,
+   costs no request.
+2. **All six moves**: skip and exit, no early ending on a failed move, the 5-minute time-out, and the
+   break notes. Tests: each row of the break list, a failed move leaves the remaining moves, exit and the
+   walls still end the wake, nothing private leaks.
 
 Each phase is its own PR; the owner merges.
 
@@ -57,9 +70,7 @@ Each phase is its own PR; the owner merges.
 
 Timed decay, "glyphs", energy (HRV) levels, and anything shared in the forum.
 
-## Open questions for the owner
+## Open question for the owner
 
-1. Should the "next" line show on **every** move of the next wake, or only its first page?
-   Suggestion: every move until replaced. It is one line.
-2. Should a **missed** wake (the server was late or down) also get a note?
-   Suggestion: yes, one line: "A wake at 14:00 was missed; nothing was lost."
+Should a **missed** wake (the server was late or down) also get a note? Suggestion: yes, one line:
+"A wake at 14:00 was missed; nothing was lost."
