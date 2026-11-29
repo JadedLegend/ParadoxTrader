@@ -70,7 +70,9 @@ Each phase is its own PR; the owner merges.
 
 Timed decay, "glyphs", energy (HRV) levels, and anything shared in the forum.
 
-## Open question for the owner
+## Missed wakes (owner: yes)
 
-Should a **missed** wake (the server was late or down) also get a note? Suggestion: yes, one line:
-"A wake at 14:00 was missed; nothing was lost."
+When a wake is missed because the server was late or down, the agent's next wake opens with one line:
+"A wake at 14:00 was missed; nothing was lost." Several in a row become one line
+("3 wakes were missed, 14:00 to 15:00"). Missed wakes are still not run late, as today.
+This is part of phase 2.
