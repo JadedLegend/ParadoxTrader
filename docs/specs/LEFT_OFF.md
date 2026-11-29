@@ -64,7 +64,25 @@ instead of re-scanning. Three changes:
    break notes. Tests: each row of the break list, a failed move leaves the remaining moves, exit and the
    walls still end the wake, nothing private leaks.
 
+3. **A backup model** (owner's idea): if an agent's model does not answer, the same move is asked once of
+   a backup model instead of being lost. Details below.
+
 Each phase is its own PR; the owner merges.
+
+## Phase 3: a backup model
+
+Today every move is one request to the agent's own model, with no second try (`provider.py`).
+
+- **Who answers.** Each agent can have one backup, chosen by the owner on the Settings page: another
+  agent's model, or a free OpenRouter model (`:free`). No backup set means today's behaviour.
+- **When.** Once per move, only when the agent's own model gave no answer: it refused, errored, or did not
+  answer within the time-out. Never when an answer arrived but was unusable for the agent's own reasons.
+- **Money.** The backup request reserves its own budget like any request. After a time-out the first
+  request may still be billed, so a move can cost twice; the daily budget still caps the day.
+- **Honest.** The agent's page and its record say "this move was answered by your backup model (<name>)".
+  The Heartbeat page counts backup answers per agent, so a model that keeps failing is easy to spot.
+- **Counts once.** A move answered by the backup is still one of the six.
+- Free models are rate-limited and may also be busy; if the backup fails too, the move gets a break note.
 
 ## Out of scope
 
