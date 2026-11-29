@@ -700,6 +700,12 @@ class RehearsalController:
             return messages  # Old/manual staged choices do not invent offers.
         continuity = details["private_context"]["continuity"]
         cap = self.manifest["limits"]["max_input_bytes"]
+        left_off = details["private_context"].get("left_off")
+        if left_off:
+            # The same frozen "next" line the choice saw, so the activity keeps the thread (LEFT_OFF.md).
+            with_line = [messages[0], {"role": "user", "content": left_off}, *messages[1:]]
+            if self._input_size(job, with_line) <= cap:
+                messages = with_line
         notes = continuity_message(continuity)
         for skill in reversed(_open_skill_messages(details["private_context"], current_skill=current_skill)):
             # Newest first; a skill that would push out the owner's notes is set down.

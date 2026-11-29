@@ -67,22 +67,27 @@ class LeftOffStore:
             connection.execute("INSERT OR IGNORE INTO lines (agent_id, run_id, wake_id, content, created_at)"
                                " VALUES (?,?,?,?,?)", (agent_id, run_id, wake_id, content, stamp))
 
+    def _read(self, query, values=()):
+        """Rows from a read-only connection; reads never create or initialize the store."""
+        if not self.path.is_file():
+            return []
+        with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA query_only=ON")
+            if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lines'").fetchone() is None:
+                return []  # An empty or foreign file holds no lines.
+            return [dict(row) for row in connection.execute(query, values)]
+
     def latest(self, agent_id):
         """The newest line for this agent, or None."""
-        if not self.path.exists():
-            return None
-        with closing(self._connect()) as connection:
-            row = connection.execute("SELECT wake_id, content, created_at FROM lines WHERE agent_id=?"
-                                     " ORDER BY line_id DESC LIMIT 1", (agent_id,)).fetchone()
-            return dict(row) if row is not None else None
+        rows = self._read("SELECT wake_id, content, created_at FROM lines WHERE agent_id=?"
+                          " ORDER BY line_id DESC LIMIT 1", (agent_id,))
+        return rows[0] if rows else None
 
     def set_at(self):
         """When each agent last wrote a line, for the Heartbeat page. Never the text."""
-        if not self.path.exists():
-            return {}
-        with closing(self._connect()) as connection:
-            return {row[0]: row[1] for row in connection.execute(
-                "SELECT agent_id, MAX(created_at) FROM lines GROUP BY agent_id")}
+        return {row["agent_id"]: row["at"] for row in self._read(
+            "SELECT agent_id, MAX(created_at) AS at FROM lines GROUP BY agent_id")}
 
 
 def left_off_text(line):
