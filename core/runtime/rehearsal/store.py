@@ -24,6 +24,7 @@ from core.usage.pricing import (decimal_add as _decimal_add, decimal_text as _de
 
 from .calls import CALL_FIELDS, CALL_OPTIONS, validate_call_fields
 from .notebook import validate_line
+from .left_off import validate_next
 
 AGENT_IDS = OWNERS = (
     "tempest", "siren", "alchemist", "weaver", "oracle", "shadow", "paradox_hunter",
@@ -73,7 +74,7 @@ _FINISH_REASONS = frozenset({"stop", "length", "tool_calls", "content_filter", "
 _INPUT_PROTOCOL_BYTES, _INPUT_MESSAGE_BYTES = 2048, 128
 _RUN_FILES = frozenset({
     "control.sqlite3", "usage.sqlite3", "trade_queue.sqlite3", "calls.sqlite3", "notebook.sqlite3",
-    "library.sqlite3",
+    "left_off.sqlite3", "library.sqlite3",
     "witness.sqlite3", "library_corpus.json", "library_research_corpus.json", "library_research.sqlite3",
     "profiles/snapshot.json", "home.json",
     *(f"profiles/{owner}_{kind}.json" for owner in OWNERS for kind in ("soul", "living")),
@@ -387,7 +388,7 @@ def _validate_manifest(raw):
 
 def _choice(value):
     allowed = {"action", "query", "room", "journal_mode", "channels", "source_ids", "release", "name",
-               "remember", *CALL_FIELDS}
+               "remember", "next", *CALL_FIELDS}
     if (not isinstance(value, dict) or set(value) - allowed
             or not isinstance(value.get("action"), str) or value["action"] not in CHOICE_ACTIONS):
         raise RehearsalError("invalid choice")
@@ -400,6 +401,11 @@ def _choice(value):
             validate_line(value["remember"])
         except ValueError:
             raise RehearsalError("invalid notebook line") from None
+    if "next" in value:
+        try:
+            validate_next(value["next"])
+        except ValueError:
+            raise RehearsalError("invalid next line") from None
     name = value.get("name")
     if (value["action"] == "skill") != ("name" in value) or ("name" in value and (
             not isinstance(name, str) or not 1 <= len(name) <= 64

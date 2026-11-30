@@ -5,13 +5,13 @@ color: "#6B4EE6"
 permission:
   read: allow
   edit:
-    "**/*": ask
     "*": ask
     "**/*.py": ask
     "**/*.ts": ask
     "**/*.tsx": ask
     "docs/*.md": allow
     "docs/**/*.md": allow
+    "docs/*.md": allow
     "README.md": allow
     "TODO.md": allow
   bash:
@@ -21,7 +21,10 @@ permission:
     "git diff --stat": allow
     "git diff --check": allow
     "git diff*--output*": ask
-    "git log*": allow
+    "git log -1": allow
+    "git log --oneline": allow
+    "git log --oneline -5": allow
+    "git log*--output*": ask
     "python3 -B -m unittest*": allow
     "python3 -B scripts/build_* --check": allow
     "python3 -B scripts/import_library.py --check": allow

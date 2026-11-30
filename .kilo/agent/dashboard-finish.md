@@ -5,7 +5,6 @@ color: "#3B82F6"
 permission:
   read: allow
   edit:
-    "**/*": ask
     "*": ask
     "**/*.md": ask
     "frontend/*.ts": allow

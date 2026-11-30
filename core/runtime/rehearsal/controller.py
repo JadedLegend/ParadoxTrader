@@ -31,6 +31,7 @@ from core.trading.queue import ensure_private_db_file
 from .calls import (CALL_INSTRUCTIONS, CALL_OPTIONS, CALLS_FILE, OPTION_CALL_INSTRUCTIONS,
                     VOL_CALL_INSTRUCTIONS, CallRefused, CallStore, call_results_line, open_calls_line)
 from .notebook import NOTEBOOK_FILE, NOTEBOOK_INSTRUCTIONS, NotebookStore, notebook_text
+from .left_off import LEFT_OFF_FILE, LEFT_OFF_INSTRUCTIONS, LeftOffStore, left_off_text
 from .continuity import (clip_continuity, continuity_message, owner_continuity,
                          public_coverage)
 from .provider import AGENT_IDS, CAPABILITIES, ProviderError, bounded_input, validate_manifest
@@ -223,7 +224,7 @@ def _constant(value):
 
 def validate_choice(raw):
     """Strict whole JSON object; no fences, extraction, repair or guessed rest."""
-    if not isinstance(raw, str) or len(raw) > 1400:  # Room for a call reason plus a notebook line.
+    if not isinstance(raw, str) or len(raw) > 1800:  # Room for a call reason, a notebook line and a next line.
         raise ValueError("invalid_choice")
     try:
         choice = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_constant)
@@ -464,6 +465,8 @@ class RehearsalController:
         # Everything here comes from the same committed context on first send
         # and resume. Quoted text is user-role data BELOW final instructions.
         content = private_context.get("choice_instructions", LEGACY_CHOICE_INSTRUCTIONS)
+        if private_context.get("left_off"):
+            content = private_context["left_off"] + "\n\n" + content  # The very top of the page.
         if private_context["include_metadata"] and private_context.get("metadata_format") == "menu":
             content += "\n" + metadata_menu(metadata, content)
         elif private_context["include_metadata"]:
@@ -494,8 +497,11 @@ class RehearsalController:
             instructions += (f"\nThis wake allows up to {step[1]} choices; this is choice {step[0]} of {step[1]}. "
                              + ("Choosing rest ends the wake." if step[0] < step[1] else "It is the last one."))
         private = {"continuity": continuity, "include_metadata": True, "include_continuity": True,
-                   "choice_instructions": instructions + NOTEBOOK_INSTRUCTIONS, "metadata_format": "menu",
-                   "notebook": self._notebook_page(job)}
+                   "choice_instructions": instructions + NOTEBOOK_INSTRUCTIONS + LEFT_OFF_INSTRUCTIONS,
+                   "metadata_format": "menu", "notebook": self._notebook_page(job)}
+        left_off = self._left_off_page(job)
+        if left_off:
+            private["left_off"] = left_off
         opened = self._opened_this_wake(job)
         if opened:
             private["open_skills"] = opened
@@ -607,6 +613,19 @@ class RehearsalController:
         with self._memory_lock:
             return notebook_text(*self._notebook().page(job["agent_id"]))
 
+    def _left_off(self):
+        return LeftOffStore(self.store.safe_run_file(self.run_id, LEFT_OFF_FILE))
+
+    def _left_off_page(self, job):
+        """This owner's newest "next" line as printed at the top, frozen with the move's context."""
+        with self._memory_lock:
+            return left_off_text(self._left_off().latest(job["agent_id"]))
+
+    def _leave_next(self, job, line):
+        """Keep this move's next line, once per move. The newest one is shown."""
+        with self._memory_lock:
+            self._left_off().add(job["agent_id"], run_id=self.run_id, wake_id=job["wake_id"], content=line)
+
     def _remember(self, job, line):
         """Keep this move's line. Once per move; a line that does not fit is kept
         as "did not fit" and quoted back, never silently dropped."""
@@ -636,14 +655,20 @@ class RehearsalController:
         Keyed by the wake's first move, so every move of one wake sees the same
         results and the whole wake counts once toward HANDBACK_WAKES. Only day
         runs keep calls; a rehearsal never has any."""
-        path = self.store.safe_run_file(self.run_id, CALLS_FILE)
-        if not path.exists():
-            return ""
         step = getattr(self, "_step", None)
         first = job["round"] - (step[0] - 1) if step else job["round"]
+        sitting = f"{job['agent_id']}-r{first}"
+        if 1 <= first < job["round"]:
+            # The first move can have an empty result before the calls file exists.
+            details = self.store.get_decision_details(self.run_id, sitting)
+            if details is not None:
+                return details["private_context"].get("call_results", "")
+        path = self.store.safe_run_file(self.run_id, CALLS_FILE)
+        if not path.exists() and (self.manifest.get("kind") != "day" or self.market is None):
+            return ""
         with self._memory_lock:
             results = CallStore(path).hand_back(job["agent_id"], run_id=self.run_id,
-                                                sitting=f"{job['agent_id']}-r{first}",
+                                                sitting=sitting,
                                                 now=datetime.now(timezone.utc))
         return call_results_line(results)
 
@@ -926,6 +951,8 @@ class RehearsalController:
             action = choice["action"]
             if "remember" in choice and action != "compost_notebook":
                 self._remember(job, choice["remember"])  # Kept even if the activity below fails.
+            if "next" in choice:
+                self._leave_next(job, choice["next"])  # Kept even if the activity below fails.
             refs = []
             if action == "rest":
                 pass  # No forced episode, journal or no-change record.
