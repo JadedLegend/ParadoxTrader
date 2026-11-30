@@ -153,24 +153,25 @@ class LeftOffWakeTests(Blocked):
         self.assertEqual(len(self.activities), 1)  # The roam itself is a separate request.
         self.assertIn("Roam toward the volatility gap.", self.activities[0])
 
-    def test_near_limit_activity_keeps_frozen_line_for_size_refusal(self):
-        controller = object.__new__(RehearsalController)
-        controller.manifest = {"limits": {"max_input_bytes": 100}}
-        controller._input_size = lambda job, messages: sum(
-            len(str(message.get("content", "")).encode("utf-8")) for message in messages
-        )
-        job = {"agent_id": "tempest"}
-        line = "WHERE YOU LEFT OFF\nRoam toward the volatility gap."
-        messages = [{"role": "system", "content": "activity"},
-                    {"role": "user", "content": "x" * 55}]
-        continuity = {"status": "empty", "refs": [], "truncated": False, "chars": 0,
-                      "excerpts": [], "unavailable": False}
-        details = {"private_context": {"left_off": line, "continuity": continuity}}
+    def test_activity_at_input_cap_is_refused_before_a_second_request(self):
+        self.choices["tempest"] = ['{"action":"rest","next":"Compare volatility."}', '{"action":"roam"}']
+        self.wake(step=(1, 2))
+        assemble = RehearsalController._activity_continuity
 
-        result = controller._activity_continuity(job, messages, details)
+        def at_capacity(controller, job, messages, details, **kwargs):
+            # Use the real encoder and the prepared profile. The activity alone fits exactly.
+            messages = [dict(message) for message in messages]
+            room = controller.manifest["limits"]["max_input_bytes"] - controller._input_size(job, messages)
+            self.assertGreater(room, 0)
+            messages[-1]["content"] += "x" * room
+            return assemble(controller, job, messages, details, **kwargs)
 
-        self.assertEqual(result[1]["content"], line)
-        self.assertGreater(controller._input_size(job, result), controller.manifest["limits"]["max_input_bytes"])
+        with patch.object(RehearsalController, "_activity_continuity", at_capacity):
+            job = self.wake(step=(2, 2))
+        self.assertEqual((job["status"], job["failure_code"]), ("failed", "input_bound_exceeded"))
+        self.assertEqual(job["request_count"], 1)  # Only the choice was admitted.
+        self.assertEqual(self.activities, [])
+
 
     def test_every_page_tells_the_agent_how_to_leave_one(self):
         self.choices["tempest"] = ['{"action":"rest"}']
