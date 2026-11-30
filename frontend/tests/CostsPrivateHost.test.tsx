@@ -55,12 +55,12 @@ describe('Operating costs on the private host', () => {
     expect(screen.getByRole('heading', { name: 'Operating costs', level: 1 })).toBeTruthy()
     expect(screen.getByText('Per-session request costs recorded on this server')).toBeTruthy()
     const summary = await screen.findByRole('region', { name: 'Run cost summary' })
-    expect(within(summary).getByText('12 / 40')).toBeTruthy()
-    expect(within(summary).getByText('$0.48 / $2.00')).toBeTruthy()
-    expect(within(summary).getByText('$0.0213')).toBeTruthy()
-    expect(within(summary).getByText('$0.02')).toBeTruthy()
+    expect(within(summary).getByText('12')).toBeTruthy()
+    expect(within(summary).getByText('$2.00')).toBeTruthy()
+    expect(within(summary).getAllByText('$0.02')).toHaveLength(2) // Spent, and the reported subtotal.
     expect(within(summary).getByText('$0.0013')).toBeTruthy()
-    expect(within(summary).getByText('Missing costs are unknown, not free; reservations are not an invoice.')).toBeTruthy()
+    expect(summary.textContent).not.toContain('$0.48') // A set-aside is never shown as spending.
+    expect(within(summary).getByText(/A missing price is unknown, not free/)).toBeTruthy()
     await screen.findByRole('table')
     const tempest = row('Tempest')
     expect(within(tempest).getByText('3')).toBeTruthy()

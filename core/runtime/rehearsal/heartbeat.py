@@ -326,9 +326,18 @@ class Heartbeat:
             "SELECT run_id FROM days WHERE local_date=? ORDER BY opened_at", (today,)).fetchall()]
 
     def _reserved_today(self, conn, today):
-        """What today's segments count against the budget: reported charges, plus
-        full set-asides for anything not yet confirmed (see counted_usd)."""
+        """What today's segments count against the budget: what was charged, plus
+        set-asides for charges not known yet (see counted_usd)."""
         return sum((Decimal(run["counted_usd"]) for run in self._today_runs(conn, today)), Decimal(0))
+
+    def _set_ceiling(self, conn, today, run_id):
+        """Let the store hold each request to the budget as it is now, not as it
+        was when the day opened. The day's other segments are closed, so what
+        they count is fixed; the owner's budget is read at every set-aside."""
+        others = sum((Decimal(run["counted_usd"]) for run in self._today_runs(conn, today)
+                      if run["run_id"] != run_id), Decimal(0))
+        self.store.budget_ceiling = lambda requested: (
+            self.daily_budget() - others if requested == run_id else Decimal(0))
 
     def _close_earlier_days(self, conn, today):
         closed = []
@@ -453,6 +462,7 @@ class Heartbeat:
                     self._record(conn, slot, "over_budget", run_id=run_id,
                                  note=f"{remaining} USD left of today's budget")
                     continue
+                self._set_ceiling(conn, today, run_id)
                 try:
                     job = self._wake(conn, today, run_id, slot)
                 except RehearsalConflict as error:

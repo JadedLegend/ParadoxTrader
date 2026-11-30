@@ -416,6 +416,28 @@ a.btn { display: inline-block; text-decoration: none; }
 .rehearsal-metrics { flex: 1 1 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 12px 0; }
 .rehearsal-metrics dt { font-size: 11px; color: var(--text2); text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 4px; }
 .rehearsal-metrics dd { font-family: var(--mono); color: var(--text); overflow-wrap: anywhere; }
+.agent-panels { display: grid; gap: 8px; }
+.agent-panel { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg3); }
+.agent-panel > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-height: 48px; padding: 8px 16px; cursor: pointer; list-style: none; border-radius: var(--radius); }
+.agent-panel > summary::-webkit-details-marker { display: none; }
+.agent-panel > summary::before { content: ''; flex: none; width: 8px; height: 8px; border-right: 2px solid var(--text2); border-bottom: 2px solid var(--text2); transform: rotate(-45deg); }
+.agent-panel[open] > summary::before { transform: rotate(45deg); }
+.agent-panel > summary:hover { background: #1f2430; }
+.agent-panel > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.agent-panel-name { font-weight: 600; min-width: 112px; }
+.agent-panel-model { flex: 1 1 200px; min-width: 0; color: var(--text2); font-size: 12px; overflow-wrap: anywhere; }
+.agent-panel-counts { color: var(--text2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.agent-panel-failed { color: var(--danger); font-weight: 600; }
+.agent-panel > p { margin: 0; padding: 8px 16px 16px; }
+.agent-panel > .agent-panel-tally { padding: 8px 16px 12px; color: var(--text); font-size: 13px; }
+.agent-panel-actions { list-style: none; margin: 0; padding: 0 16px 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(176px, 100%), 1fr)); gap: 4px 16px; font-size: 13px; color: var(--text2); }
+.agent-panel-actions li { overflow-wrap: anywhere; }
+.agent-action-round { display: inline-block; min-width: 28px; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+.agent-action-attention { color: var(--danger); }
+@media (max-width: 640px) {
+  .agent-panel-model, .agent-panel-counts { flex: 1 1 100%; padding-left: 24px; }
+  .agent-panel-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .rehearsal-meta { font-size: 12px; color: var(--text2); overflow-wrap: anywhere; margin-top: 6px; }
 .member-rounds { list-style: none; display: grid; gap: 6px; margin: 10px 0 14px; font-size: 13px; color: var(--text2); }
 .member-rounds strong { color: var(--text); }

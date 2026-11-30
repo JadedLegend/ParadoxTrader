@@ -18,7 +18,7 @@ UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 LIMIT_FIELDS = ('wakes_per_agent', 'max_requests', 'max_output_tokens', 'max_input_bytes',
                 'max_runtime_seconds', 'request_timeout_seconds', 'max_parallelism', 'budget_usd')
 SUMMARY_FIELDS = ('run_id', 'mode', 'status', 'created_at', 'started_at', 'ended_at', 'stop_requested',
-                  'request_count', 'reserved_usd', 'known_cost_usd', 'unknown_cost_requests',
+                  'request_count', 'reserved_usd', 'counted_usd', 'known_cost_usd', 'unknown_cost_requests',
                   'reported_cost_usd', 'estimated_cost_usd')
 JOB_FIELDS = ('wake_id', 'agent_id', 'round', 'status', 'action', 'failure_code', 'requested_model',
               'response_model', 'provider', 'request_count', 'duration_ms', 'updated_at',

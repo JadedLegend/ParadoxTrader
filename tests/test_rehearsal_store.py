@@ -315,7 +315,7 @@ with mock.patch('os.mkdir',side_effect=AssertionError('mkdir')), mock.patch('sql
         self.assertEqual(summary["unknown_cost_requests"], 28)
         self.assertEqual(summary["reserved_usd"], "0")
 
-    def test_atomic_budget_race_and_never_release_failure_or_unknown(self):
+    def test_atomic_budget_race_and_never_release_unknown(self):
         self.begin(budget_usd="0.15")
         jobs = [self.claim(index) for index in range(7)]
         barrier = threading.Barrier(7)
@@ -329,7 +329,7 @@ with mock.patch('os.mkdir',side_effect=AssertionError('mkdir')), mock.patch('sql
             results = list(pool.map(reserve, jobs))
         requests = [value for value in results if value]
         self.assertEqual(len(requests), 1)
-        self.finish(requests[0], outcome="http_error", usage={"provider_cost_usd": "0"})
+        self.finish(requests[0], outcome="invalid_response")  # A reply with no reported charge.
         with self.assertRaises(RehearsalBudgetExceeded):
             self.reserve(jobs[0], reserved_usd="0.06")
         self.assertEqual(self.store.get_run(self.run_id)["reserved_usd"], "0.1")

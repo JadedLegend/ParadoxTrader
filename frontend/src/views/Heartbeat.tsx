@@ -121,7 +121,7 @@ export default function Heartbeat() {
         <div className="stat-tile">
           <div className="stat-label">Counted against the budget</div>
           <div className="stat-value">{money(today?.counted_usd)}</div>
-          <div className="stat-sub">Actual charges, plus worst-case holds not yet charged</div>
+          <div className="stat-sub">What was charged, plus holds for replies still awaiting a price</div>
         </div>
       </div>
 
