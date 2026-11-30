@@ -334,6 +334,28 @@ class VolCallStoreTests(Blocked):
         [row] = self.calls.open_vol_calls("tempest")
         self.assertEqual((row["trading_days"], row["implied_move_pct"]), (2, "1.27"))
 
+    def test_mourning_closures_do_not_count_toward_vol_horizon(self):
+        # The day before each closure leaves just one trading session before expiry.
+        for year, month, closure_day in ((2018, 12, 5), (2025, 1, 9)):
+            expiry = OPEN.replace(year=year, month=month, day=closure_day + 1).date().isoformat()
+            for days_before, expected_sessions in ((1, 1), (2, 2)):
+                with self.subTest(expiry=expiry, days_before=days_before):
+                    now = OPEN.replace(year=year, month=month, day=closure_day - days_before)
+                    kwargs = dict(
+                        agent_id="tempest", run_id="run-a", wake_id=f"tempest-{now.date()}",
+                        choice={**VOL_CALL, "expiry": expiry}, market=MARKET, now=now,
+                        options=options_snapshot(expiry=expiry, checked_at=now,
+                                                 quote_time=(now - timedelta(seconds=30)).isoformat()),
+                    )
+                    if expected_sessions == 1:
+                        with self.assertRaises(CallRefused) as refused:
+                            self.calls.record(**kwargs)
+                        self.assertEqual(refused.exception.code, "call_horizon_too_short")
+                    else:
+                        self.calls.record(**kwargs)
+                        row = next(r for r in self.calls.open_vol_calls("tempest") if r["expiry"] == expiry)
+                        self.assertEqual(row["trading_days"], expected_sessions)
+
 
 class VolSettleTests(Blocked):
     SESSIONS = ["2026-11-19", "2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25",
