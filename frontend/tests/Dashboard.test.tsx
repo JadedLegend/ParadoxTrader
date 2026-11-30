@@ -92,6 +92,21 @@ describe('private-host dashboard', () => {
     expect(summary.textContent).not.toContain('13.2')
   })
 
+  it('shows a hold smaller than a cent', async () => {
+    vi.mocked(getRehearsalRun).mockResolvedValue({ ...run(), counted_usd: '0.004', known_cost_usd: '0' })
+    renderPage()
+    const summary = await screen.findByRole('region', { name: 'Latest run summary' })
+    expect(within(summary).getByText('Held until charged')).toBeTruthy()
+    expect(within(summary).getByText('$0.0040')).toBeTruthy()
+  })
+
+  it('shows no hold line when everything counted has been charged', async () => {
+    vi.mocked(getRehearsalRun).mockResolvedValue({ ...run(), counted_usd: '2.324531287667', known_cost_usd: '2.324531287667' })
+    renderPage()
+    const summary = await screen.findByRole('region', { name: 'Latest run summary' })
+    expect(within(summary).queryByText('Held until charged')).toBeNull()
+  })
+
   it('renders no write controls', async () => {
     renderPage()
     await screen.findByRole('region', { name: 'Latest run summary' })

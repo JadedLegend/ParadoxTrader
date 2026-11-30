@@ -55,7 +55,9 @@ uses it:
 
 - A reported charge replaces the set-aside, and a later request is admitted that
   would have been refused before.
-- In flight, uncertain, failed (even reporting $0), unknown-cost and estimated-cost
-  requests all count in full.
+- A failed reply counts only its reported charge; a refused or never-sent request with no
+  charge counts nothing.
+- In flight, uncertain, unknown-cost and estimated-cost requests all count in full.
+- Lowering the budget stops the next request in a day that is already open.
 - The budget still refuses a request that would pass it.
 - The heartbeat keeps waking after the old set-aside total would have stopped it.
