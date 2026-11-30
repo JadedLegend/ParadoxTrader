@@ -179,9 +179,10 @@ class HeartbeatBudgetTests(HeartbeatTests):
         self.assertEqual(self.store.budget_ceiling(second), Decimal("1.50") - spent)
         self.assertEqual(self.store.budget_ceiling(first), Decimal(0))  # Not the run being woken.
         self.clock = at(9, 12)  # The next agent is told the room that is left now, not when the day opened.
+        left = Decimal("1.50") - spent - Decimal(self.store.get_run(second)["counted_usd"])
         wake = beat.tick()["wakes"][0]["wake_id"]
         room = self.store.get_decision_details(second, wake)["metadata"]["admission_snapshot"]["remaining_budget_usd"]
-        self.assertLessEqual(Decimal(room), Decimal("1.50") - spent)
+        self.assertEqual(Decimal(room), left)
 
 
 def load_tests(loader, tests, pattern):

@@ -43,15 +43,16 @@ How sure we are, used below: **Seen** = seen on the server by the earlier sessio
 |---|---|---|---|
 | Daily budget, and what an agent is told is left | Make match | After the budget is lowered, an agent could be told more was left than it could spend | Shown. **Fixed here** |
 | Prices and setting money aside before a request | Keep | None. The pattern Codex would keep | Read (the set-aside only) |
-| A charge and its receipt | Make match, **critical** | Written in two books, one after the other. A stop between them leaves "charged" in one and "not sure" in the other, and the full hold is kept | Shown in a test. On the server all 3,257 charges matched (Seen) |
+| A charge and its receipt | Make match, **critical** | Written in two books, one after the other. A stop between them leaves "charged" in one and "not sure" in the other, and the full hold is kept | The two books disagreeing: shown in a test. The hold: read (the test model was free). On the server all 3,257 charges matched (Seen) |
 | Totals and how dollars look | Make match | Heartbeat had its own dollar formatter. Costs reads at most 50 requests per agent | Read. **Formatter fixed here** |
 | "Reported" and "Estimated" subtotals on Costs | Make match | The page asks, the live summary never sends them | Read |
 | OpenRouter key allowance | Keep | None | Not checked |
 | Feeds that cost money (X, Reddit) | Make match | The read is counted after it is bought, so a stop in between can buy it twice. Costs leaves feeds out | X order: Read. Rest not checked |
 | Calls, and paper money | Keep | No live cash or fills exist yet | Not checked |
 
-Dollar formatters found in the code: `cents` and `dollars` (`rehearsal/format.ts`), Heartbeat's own (removed here), and a rate
-line in Settings. Costs also has its own adding-up helper. An earlier helper counted "seven ways"; that count was not checked.
+Dollar formatters found in the screen code before this branch, at least these six: `cents` and `dollars` (`rehearsal/format.ts`),
+another `dollars` in Costs, another in Inquiry History, Heartbeat's own (removed here), and a rate line in Settings. Costs also
+has its own adding-up helper. An earlier helper counted about seven; that count was not checked.
 
 ## 4. Conversation
 
@@ -71,7 +72,7 @@ line in Settings. Costs also has its own adding-up helper. An earlier helper cou
 
 | What | Codex says | Problem | How sure |
 |---|---|---|---|
-| A move bought twice | **Critical** | If the server stops after a move finishes but before the wake is written down, the next tick buys another move | Shown: one move became two |
+| A move bought twice | **Critical** | If the server stops after a move finishes but before the wake is written down, the next tick buys another move | Shown in a test: one move became two |
 | Memory left behind | **Critical** | Fixed by PR 87, not installed. The earlier session counted about 321 entries left behind (Nov 24 to 29) and about 870 carried. Not recounted | Seen |
 | Looking changes things | Make match | Opening Heartbeat can set up its records. Reading Settings can finish a half-done key save | Read |
 
@@ -109,6 +110,51 @@ Questions only the owner can answer:
   is possible. Which?
 - **Private messages.** Codex read the forum spec as: the owner sees counts only. Still right?
 - **The 321 or so left-behind entries.** Bring them back, or leave them where they are?
+
+## 7a. The two tests behind "shown", not yet in the project's tests
+
+Run on Linux with the fixes in part 6 applied. They print what happened; they are not pass/fail tests yet.
+
+```python
+import sqlite3, unittest
+from contextlib import closing
+from unittest.mock import patch
+from core.runtime.rehearsal.heartbeat import Heartbeat
+from tests.test_heartbeat import HeartbeatTests as Base, at
+
+class Probe(Base):
+    def test_probe_crash_between_job_and_slot(self):
+        real = Heartbeat._record
+        def die(this, conn, slot, outcome, **kw):
+            if outcome == "woke": raise KeyboardInterrupt
+            return real(this, conn, slot, outcome, **kw)
+        self.clock = at(9, 0)
+        with patch.object(Heartbeat, "_record", die):
+            with self.assertRaises(KeyboardInterrupt): self.heartbeat().tick()
+        run = self.store.list_runs()["runs"][0]["run_id"]
+        a = [(j["wake_id"], j["status"], j["request_count"]) for j in self.store.list_jobs(run) if j["agent_id"]=="tempest"]
+        self.clock = at(9, 1); self.heartbeat().tick()
+        b = [(j["wake_id"], j["status"], j["request_count"]) for j in self.store.list_jobs(run) if j["agent_id"]=="tempest"]
+        print("PROBE1", a, "->", b)
+
+    def test_probe_two_receipts(self):
+        def die(*a, **k): raise KeyboardInterrupt
+        self.clock = at(9, 0)
+        with patch.object(self.store, "finish_request", die):
+            try: self.heartbeat().tick()
+            except BaseException as e: print("PROBE2 died", type(e).__name__)
+        run = self.store.list_runs()["runs"][0]["run_id"]
+        try: self.store.recover(run)
+        except BaseException as e: print("PROBE2 recover", type(e).__name__, e)
+        with closing(sqlite3.connect(self.store.safe_run_file(run, "usage.sqlite3"))) as c:
+            print("PROBE2 usage", c.execute("select call_id,cost_usd,cost_status from usage_events").fetchall())
+        with closing(sqlite3.connect(self.store.safe_run_file(run, "control.sqlite3"))) as c:
+            print("PROBE2 control", c.execute("select request_id,outcome,reserved_usd,usage from requests").fetchall())
+        print("PROBE2 counted", self.store.get_run(run)["counted_usd"])
+
+def load_tests(loader, tests, pattern):
+    return unittest.TestSuite([Probe("test_probe_crash_between_job_and_slot"), Probe("test_probe_two_receipts")])
+```
 
 ## 8. The question Codex was given, unedited
 
