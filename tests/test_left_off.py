@@ -153,6 +153,25 @@ class LeftOffWakeTests(Blocked):
         self.assertEqual(len(self.activities), 1)  # The roam itself is a separate request.
         self.assertIn("Roam toward the volatility gap.", self.activities[0])
 
+    def test_near_limit_activity_keeps_frozen_line_for_size_refusal(self):
+        controller = object.__new__(RehearsalController)
+        controller.manifest = {"limits": {"max_input_bytes": 100}}
+        controller._input_size = lambda job, messages: sum(
+            len(str(message.get("content", "")).encode("utf-8")) for message in messages
+        )
+        job = {"agent_id": "tempest"}
+        line = "WHERE YOU LEFT OFF\nRoam toward the volatility gap."
+        messages = [{"role": "system", "content": "activity"},
+                    {"role": "user", "content": "x" * 55}]
+        continuity = {"status": "empty", "refs": [], "truncated": False, "chars": 0,
+                      "excerpts": [], "unavailable": False}
+        details = {"private_context": {"left_off": line, "continuity": continuity}}
+
+        result = controller._activity_continuity(job, messages, details)
+
+        self.assertEqual(result[1]["content"], line)
+        self.assertGreater(controller._input_size(job, result), controller.manifest["limits"]["max_input_bytes"])
+
     def test_every_page_tells_the_agent_how_to_leave_one(self):
         self.choices["tempest"] = ['{"action":"rest"}']
         self.wake()

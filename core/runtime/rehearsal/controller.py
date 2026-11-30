@@ -704,8 +704,10 @@ class RehearsalController:
         if left_off:
             # The same frozen "next" line the choice saw, so the activity keeps the thread (LEFT_OFF.md).
             with_line = [messages[0], {"role": "user", "content": left_off}, *messages[1:]]
-            if self._input_size(job, with_line) <= cap:
-                messages = with_line
+            # This line is required context. If the original activity payload
+            # leaves no room for it, keep it and let the provider's existing
+            # input-size refusal stop the request; never silently drop it.
+            messages = with_line
         notes = continuity_message(continuity)
         for skill in reversed(_open_skill_messages(details["private_context"], current_skill=current_skill)):
             # Newest first; a skill that would push out the owner's notes is set down.
