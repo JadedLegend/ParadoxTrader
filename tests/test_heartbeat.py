@@ -390,6 +390,45 @@ class HeartbeatTests(unittest.TestCase):
         self.assertEqual((siren["agent_id"], siren["requested_model"]), ("siren", "example/siren-second"))
         self.assertNotIn(self.store.get_run(first["run_id"])["status"], ("open", "prepared"))
 
+    def test_a_segment_left_uncertain_still_carries_the_home(self):
+        # One request whose answer never comes leaves the segment uncertain. The notes
+        # written before it belong to the home, so the next segment must start from them.
+        scripted = ScriptedHTTP()
+
+        def http(url, **kwargs):
+            text = " ".join(str(m["content"]) for m in kwargs["json"]["messages"])
+            if "Stable owner ID: alchemist" in text:
+                raise TimeoutError("no answer")
+            return scripted(url, **kwargs)
+
+        def run_wake(run_id, owner):
+            return RehearsalController(self.store, run_id, transport=OpenRouterTransport(
+                "scripted-offline", http_post=http)).run_wake(owner)
+
+        beat = Heartbeat(self.store, Schedule.from_config(CONFIG), prepare_day=self.prepare_day,
+                         run_wake=run_wake, now=lambda: self.clock)
+        first = None
+        for minute in range(0, 5):  # Tempest, Siren, then Alchemist, whose request gets no answer.
+            self.clock = at(9, minute)
+            first = beat.tick().get("run_id") or first
+        self.assertEqual(self.store.get_run(first)["status"], "uncertain")
+        notes = [ref for job in self.store.list_jobs(first) if job["agent_id"] == "siren"
+                 for ref in job["record_refs"] if ref["kind"] == "journal"]
+        self.assertTrue(notes)  # Siren wrote before the trouble.
+        self.clock = at(9, 6)  # Weaver's wake opens the next segment of the same day.
+        second = beat.tick()
+        self.assertNotEqual(second["run_id"], first)
+        self.assertEqual(second["continued_from"], first)
+
+        def journal(run_id):
+            path = self.store.safe_run_file(run_id, "memory/siren.sqlite3")
+            with sqlite3.connect(path) as conn:
+                return conn.execute("SELECT id,content FROM journal ORDER BY id").fetchall()
+        self.assertEqual(journal(second["run_id"]), journal(first))
+        # The unanswered request stays where it was and is never sent again.
+        self.assertEqual(self.store.get_run(first)["status"], "uncertain")
+        self.assertEqual([j["agent_id"] for j in self.store.list_jobs(second["run_id"])], ["weaver"])
+
     def test_budget_changes_apply_from_the_next_wake(self):
         beat, settings = self.settings_beat()
         settings.update({"daily_budget_usd": "2.00"})
