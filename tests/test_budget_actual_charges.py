@@ -1,16 +1,18 @@
 """The budget counts actual charges, not worst cases (docs/specs/BUDGET_ACTUAL_CHARGES.md).
 
-Only a successful request with a provider-reported charge counts that charge;
-everything else keeps its full worst-case set-aside. Private temporary stores,
-scripted offline HTTP and a blocked network."""
+A request counts what the provider charged. A worst-case set-aside is held only
+while the charge is not known. Private temporary stores, scripted offline HTTP
+and a blocked network."""
+from decimal import Decimal
 from pathlib import Path
 import socket
 import tempfile
 import unittest
 from unittest import mock
 
+from core.runtime.rehearsal.heartbeat import Heartbeat, Schedule
 from core.runtime.rehearsal.store import RehearsalBudgetExceeded, RehearsalStore
-from tests.test_heartbeat import HeartbeatTests, at
+from tests.test_heartbeat import CONFIG, HeartbeatTests, at
 from tests.test_rehearsal_store import synthetic_manifest
 
 
@@ -58,15 +60,43 @@ class CountedTests(unittest.TestCase):
         with self.assertRaises(RehearsalBudgetExceeded):  # 0.2 held + 0.1 > 0.25.
             self.request(2)
 
-    def test_failures_and_unreported_charges_never_release(self):
-        cases = [{"outcome": "http_error", "usage": {"provider_cost_usd": "0"}},  # An error can still be billed.
-                 {"outcome": "success"},  # No charge reported.
-                 {"outcome": "success", "usage": {"cost_usd": "0.001", "cost_status": "estimated"}}]
-        for index, finish in enumerate(cases[:2]):
-            self.request(index, **finish)
+    def test_a_failed_reply_counts_only_what_it_was_charged(self):
+        self.request(0, outcome="invalid_response", failure_code="output_truncated",
+                     usage={"provider_cost_usd": "0.002"})
+        self.request(1, outcome="http_error", usage={"provider_cost_usd": "0.003"})
+        self.assertEqual(self.counted(), "0.005")
+        self.request(2)  # The old count (0.2 held) would have refused this one.
+
+    def test_a_refused_or_never_sent_request_counts_nothing(self):
+        self.request(0, outcome="http_error", failure_code="http_rejected")
+        self.request(1, outcome="not_sent")
+        self.assertEqual(self.counted(), "0")
+
+    def test_an_error_that_might_still_be_billed_stays_held(self):
+        self.request(0, outcome="http_error", failure_code="http_unconfirmed")  # A 5xx or a timed-out 408.
+        self.request(1, outcome="http_error", failure_code="http_rejected",
+                     usage={"cost_usd": "0.001", "cost_status": "estimated"})  # An estimate is a charge not known yet.
         self.assertEqual(self.counted(), "0.2")
         with self.assertRaises(RehearsalBudgetExceeded):
-            self.request(2, **cases[2])
+            self.request(2)
+
+    def test_a_reply_without_a_reported_charge_stays_held(self):
+        self.request(0, outcome="success")
+        self.request(1, outcome="invalid_response")
+        self.assertEqual(self.counted(), "0.2")
+        with self.assertRaises(RehearsalBudgetExceeded):
+            self.request(2)
+
+    def test_a_lower_live_ceiling_is_enforced_where_the_money_is_set_aside(self):
+        self.request(0, outcome="success", usage={"provider_cost_usd": "0.004"})
+        self.store.budget_ceiling = lambda run_id: Decimal("0.05")  # The owner lowered the day.
+        with self.assertRaises(RehearsalBudgetExceeded):
+            self.request(1)  # Fits the run's frozen 0.25, not today's 0.05.
+        self.assertEqual(self.store.get_run(self.run_id)["request_count"], 1)
+        self.store.budget_ceiling = lambda run_id: Decimal("9")  # Never above the frozen budget.
+        self.request(1, outcome="success", usage={"provider_cost_usd": "0.1"})
+        with self.assertRaises(RehearsalBudgetExceeded):
+            self.request(2, reserved="0.2")
 
     def test_an_estimate_counts_in_full_too(self):
         self.request(0, outcome="success", usage={"cost_usd": "0.001", "cost_status": "estimated"})
@@ -112,12 +142,52 @@ class HeartbeatBudgetTests(HeartbeatTests):
         self.assertLess(float(today["counted_usd"]), 0.10)
         self.assertNotEqual(beat.status()["reason"], "today's budget is spent")
 
+    def test_lowering_the_budget_stops_the_next_request_in_an_open_day(self):
+        from core.runtime.owner_settings import OwnerSettings
+        settings = OwnerSettings(Path(self.temp.name) / "settings")
+        settings.update({"daily_budget_usd": "2.00"})
+        beat = Heartbeat(self.store, Schedule.from_config(CONFIG), prepare_day=self.prepare_day,
+                         run_wake=self.run_wake, now=lambda: self.clock, settings=settings)
+        self.clock = at(9, 0)
+        run_id = beat.tick()["run_id"]
+        sent = self.store.get_run(run_id)["request_count"]
+        self.assertGreater(sent, 0)
+        settings.update({"daily_budget_usd": "0.02"})  # Lowered, not zero; below one set-aside.
+        for minute in range(1, 14):
+            self.clock = at(9, minute)
+            beat.tick()
+        self.assertEqual(self.store.get_run(run_id)["request_count"], sent)
+        self.assertEqual(self.store.get_run(run_id)["limits"]["budget_usd"], "2")
+
+    def test_a_budget_lowered_inside_a_wake_counts_the_days_other_segments(self):
+        from core.runtime.owner_settings import OwnerSettings
+        settings = OwnerSettings(Path(self.temp.name) / "settings")
+        settings.update({"daily_budget_usd": "1.00"})
+        beat = Heartbeat(self.store, Schedule.from_config(CONFIG), prepare_day=self.prepare_day,
+                         run_wake=self.run_wake, now=lambda: self.clock, settings=settings)
+        first = None
+        for minute in range(0, 9):  # Oracle (9:08) reports no charge, so its set-aside stays counted.
+            self.clock = at(9, minute)
+            first = beat.tick().get("run_id") or first
+        settings.update({"daily_budget_usd": "2.00"})
+        self.clock = at(9, 10)
+        second = beat.tick()["run_id"]
+        self.assertNotEqual(second, first)
+        spent = Decimal(self.store.get_run(first)["counted_usd"])
+        self.assertGreater(spent, 0)
+        settings.update({"daily_budget_usd": "1.50"})  # Read when the money is set aside, not at the wake's start.
+        self.assertEqual(self.store.budget_ceiling(second), Decimal("1.50") - spent)
+        self.assertEqual(self.store.budget_ceiling(first), Decimal(0))  # Not the run being woken.
+
 
 def load_tests(loader, tests, pattern):
     # Run only this file's own tests, not every inherited heartbeat test again.
     suite = unittest.TestSuite()
     suite.addTests(loader.loadTestsFromTestCase(CountedTests))
-    suite.addTest(HeartbeatBudgetTests("test_the_day_keeps_going_while_actual_charges_are_low"))
+    for name in ("test_the_day_keeps_going_while_actual_charges_are_low",
+                 "test_lowering_the_budget_stops_the_next_request_in_an_open_day",
+                 "test_a_budget_lowered_inside_a_wake_counts_the_days_other_segments"):
+        suite.addTest(HeartbeatBudgetTests(name))
     return suite
 
 

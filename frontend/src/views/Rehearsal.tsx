@@ -3,6 +3,7 @@ import { IS_PREVIEW, IS_PRIVATE_HOST, getRehearsalRuns, getRehearsalRun, getRehe
 import { REHEARSAL_AGENTS, isOwnerWake } from '../rehearsal/contracts'
 import { projectDecisionMetadata } from '../rehearsal/client'
 import { dollars, elapsed, label, text } from '../rehearsal/format'
+import { RunSpend, RUN_SPEND_NOTE } from '../rehearsal/RunSpend'
 import type { RehearsalAgentId, RehearsalDecisionResponse, RehearsalJob, RehearsalRecordRef, RehearsalRecordResponse, RehearsalRequestsResponse, RehearsalRun, RehearsalRunsResponse } from '../rehearsal/contracts'
 
 type ReadState<T> = { key: string; data: T | null; loading: boolean; error: boolean }
@@ -149,8 +150,8 @@ export default function Rehearsal() {
     {run && <>
       <section className="card rehearsal-summary" aria-label="Run limits and accounting"><h2>{label(run.status)} · {run.mode === 'offline' ? 'Offline execution' : 'Real-mode manifest'}</h2>
         <p className="rehearsal-meta">{run.run_id} · Created {run.created_at}<br />Started: {run.started_at ?? 'Not started'} · Ended: {run.ended_at ?? 'Not ended'} · Stop requested: {run.stop_requested ? 'Yes' : 'No'}</p>
-        <dl className="rehearsal-metrics"><div><dt>Request admissions</dt><dd>{run.request_count} / {run.limits.max_requests}</dd></div><div><dt>Counted against the budget</dt><dd>{dollars(run.counted_usd ?? run.reserved_usd)} / {dollars(run.limits.budget_usd)}</dd></div><div><dt>Known reported / estimated cost</dt><dd>{dollars(run.known_cost_usd)}</dd></div><div><dt>Unknown-cost requests</dt><dd>{run.unknown_cost_requests}</dd></div></dl>
-        <p className="rehearsal-meta">Reported subtotal: {dollars(run.reported_cost_usd)} · Estimated subtotal: {dollars(run.estimated_cost_usd)}. Missing costs are unknown, not free; reservations are not an invoice.</p>
+        <dl className="rehearsal-metrics"><RunSpend run={run} /></dl>
+        <p className="rehearsal-meta">{RUN_SPEND_NOTE}</p>
         <p>{run.limits.wakes_per_agent} wakes/member · concurrency ≤ {run.limits.max_parallelism} · input ≤ {run.limits.max_input_bytes} UTF-8 bytes · output ≤ {run.limits.max_output_tokens} tokens/request · request timeout {run.limits.request_timeout_seconds}s · admission window {run.limits.max_runtime_seconds}s</p>
         <p className="rehearsal-meta">Admissions include pre-dispatch not-sent reservations; they are not a count of HTTP attempts. The admission window is not an absolute runtime or invoice cap.</p>
         <p className="rehearsal-meta">Frozen limits are configured ceilings, not proof of upstream enforcement or an absolute invoice guarantee. Capabilities: {run.capabilities.join(', ')}. No trading, forum, peer messages or market evidence.</p>

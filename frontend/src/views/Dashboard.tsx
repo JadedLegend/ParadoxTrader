@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { IS_PREVIEW, IS_PRIVATE_HOST, getStatus, getSnapshot, getAnnouncements, getConfig, setPhase, initSystem, wakeAgent } from '../api'
-import { REHEARSAL_AGENTS } from '../rehearsal/contracts'
-import { dollars, label, text } from '../rehearsal/format'
+import { AgentPanels } from '../rehearsal/AgentPanels'
+import { label } from '../rehearsal/format'
+import { RunSpend, RUN_SPEND_NOTE } from '../rehearsal/RunSpend'
 import { useRecordedRun } from '../rehearsal/useRecordedRun'
 
 const PHASE_NAMES: Record<number, string> = {
@@ -64,28 +65,13 @@ function PrivateDashboard() {
           <h2 className="card-title">{label(run.status)} · {run.mode === 'offline' ? 'Offline execution' : 'Real-mode manifest'}</h2>
           <p className="rehearsal-meta">{run.run_id} · Created {run.created_at} · Ended: {run.ended_at ?? 'Not ended'}</p>
           <dl className="rehearsal-metrics">
-            <div><dt>Request admissions</dt><dd>{run.request_count} / {run.limits.max_requests}</dd></div>
-            <div><dt>Counted against the budget</dt><dd>{dollars(run.counted_usd ?? run.reserved_usd)} / {dollars(run.limits.budget_usd)}</dd></div>
-            <div><dt>Known cost</dt><dd>{dollars(run.known_cost_usd)}</dd></div>
-            <div><dt>Unknown-cost requests</dt><dd>{run.unknown_cost_requests}</dd></div>
+            <RunSpend run={run} />
           </dl>
-          <p className="rehearsal-meta">Missing costs are unknown, not free; reservations are not an invoice.</p>
+          <p className="rehearsal-meta">{RUN_SPEND_NOTE}</p>
         </section>
         <section className="card" aria-label="Seven agents">
           <h2 className="card-title">Seven agents</h2>
-          <div className="rehearsal-table-wrap" role="region" aria-label="Agent summary table" tabIndex={0}><table className="rehearsal-table">
-            <thead><tr><th>Agent / assigned model</th><th>Completed</th><th>Failed</th><th>Recorded actions</th></tr></thead>
-            <tbody>{REHEARSAL_AGENTS.map(agent => {
-              const progress = run.agents.find(item => item.agent_id === agent.id)
-              const jobs = detail.jobs.filter(job => job.agent_id === agent.id)
-              return <tr key={agent.id}>
-                <th scope="row">{agent.name}<div className="rehearsal-meta">{text(run.agent_models?.[agent.id], 200) || 'Unavailable'}</div></th>
-                <td>{progress?.completed ?? 'Unavailable'}</td>
-                <td>{progress?.failed ?? 'Unavailable'}</td>
-                <td>{jobs.length ? jobs.map(job => <div key={job.wake_id}>Round {job.round}: {job.action ? label(job.action) : 'Choice not recorded'} · <span className="rehearsal-state">{label(job.status)}</span></div>) : 'No rounds recorded'}</td>
-              </tr>
-            })}</tbody>
-          </table></div>
+          <AgentPanels run={run} jobs={detail.jobs} />
         </section>
       </>}
     </div>

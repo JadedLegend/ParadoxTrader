@@ -473,19 +473,22 @@ def _refs(value):
 def counted_usd(request):
     """What one request counts against the budget (docs/specs/BUDGET_ACTUAL_CHARGES.md).
 
-    Only a successful request whose charge the provider reported counts that
-    charge. Everything else (in flight, uncertain, failed, never sent, or an
-    unknown or estimated charge) keeps its full worst-case set-aside, so the
-    guard can never admit more than the budget allows. Failures never release:
-    an error can still be billed even when it reports nothing.
+    What the provider charged, whether or not the reply was usable. A request
+    refused outright (``http_rejected``) or never sent, with no charge reported,
+    counts nothing. The worst-case set-aside is held while the charge is not
+    known: in flight, uncertain, an error that might still be billed, or a reply
+    whose charge is missing or only estimated.
     """
     reserved = Decimal(request["reserved_usd"])
-    if request["outcome"] != "success":
+    if request["outcome"] in ("in_flight", "uncertain"):
         return reserved
     usage = json.loads(request["usage"]) if request["usage"] else {}
     if usage.get("cost_status") == "reported" and usage.get("cost_usd") is not None:
         return Decimal(usage["cost_usd"])
-    return reserved
+    if usage.get("cost_status") == "estimated":
+        return reserved
+    refused = request["outcome"] == "http_error" and request["failure_code"] == "http_rejected"
+    return Decimal(0) if refused or request["outcome"] == "not_sent" else reserved
 
 
 def _usage(raw):
@@ -566,6 +569,10 @@ CREATE TRIGGER no_delete_request_inputs BEFORE DELETE ON request_inputs
 
 
 class RehearsalStore:
+    # Set by the heartbeat: what the owner's budget allows this run right now.
+    # None outside day runs, where the run's frozen budget is the only limit.
+    budget_ceiling = None
+
     def __init__(self, root):
         try:
             raw = Path(root).expanduser()
@@ -840,7 +847,7 @@ class RehearsalStore:
         counted = Decimal(0)
         known = Decimal(0)
         unknown = 0
-        requests = connection.execute("SELECT reserved_usd,usage,outcome FROM requests").fetchall()
+        requests = connection.execute("SELECT reserved_usd,usage,outcome,failure_code FROM requests").fetchall()
         for request in requests:
             reserved = decimal_add(reserved, Decimal(request["reserved_usd"]))
             counted = decimal_add(counted, counted_usd(request))
@@ -1309,7 +1316,7 @@ class RehearsalStore:
                 raise RehearsalConflict("committed output must not be regenerated")
             if input_bytes > limits["max_input_bytes"] or max_output_tokens > limits["max_output_tokens"]:
                 raise RehearsalBudgetExceeded("request input or output limit exceeded")
-            requests = connection.execute("SELECT reserved_usd,usage,outcome,wake_id,activity FROM requests").fetchall()
+            requests = connection.execute("SELECT reserved_usd,usage,outcome,failure_code,wake_id,activity FROM requests").fetchall()
             if any(request["wake_id"] == wake_id and request["outcome"] in ("uncertain", "in_flight") for request in requests):
                 raise RehearsalConflict("unresolved request must not be resent")
             choice_request = activity in ("choice", "choose_action")
@@ -1327,6 +1334,8 @@ class RehearsalStore:
                 total = decimal_add(total, counted_usd(request))
             if total > _money(limits["budget_usd"], "budget_usd"):
                 raise RehearsalBudgetExceeded("USD admission budget exceeded")
+            if self.budget_ceiling is not None and total > self.budget_ceiling(run_id):
+                raise RehearsalBudgetExceeded("today's budget was lowered")
             request_id = str(uuid4())
             now = _now()
             connection.execute("INSERT INTO requests(request_id,wake_id,agent_id,activity,requested_model,input_bytes,max_output_tokens,reserved_usd,created_at,usage,controller_token) VALUES(?,?,?,?,?,?,?,?,?,?,?)",

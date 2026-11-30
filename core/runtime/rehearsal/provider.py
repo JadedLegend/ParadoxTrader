@@ -481,11 +481,15 @@ class OpenRouterTransport:
             try:
                 data = response.json()
             except Exception:
-                raise ProviderError("invalid_response") from None
+                if event["outcome"] != "http_error":
+                    raise ProviderError("invalid_response") from None
+                data = None  # An error page that is not JSON: its status still says what happened.
             event.update(_usage_metadata(data))
             upstream_provider = _provider(data)
             if type(status) is not int or not 200 <= status < 300:
-                raise ProviderError("http_rejected")
+                # A plain refusal is never billed. A server failure or a timeout might be.
+                refused = type(status) is int and 300 <= status < 500 and status != 408
+                raise ProviderError("http_rejected" if refused else "http_unconfirmed")
             if not isinstance(data, dict) or data.get("error") is not None:
                 raise ProviderError("provider_rejected")
             if event["response_model"] is not None and event["response_model"] != model:

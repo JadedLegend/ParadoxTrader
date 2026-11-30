@@ -49,7 +49,7 @@ class RehearsalReadAPI(unittest.TestCase):
             'run_id': ID, 'mode': 'offline', 'status': 'prepared', 'created_at': 'mock-time', 'started_at': None,
             'ended_at': None, 'stop_requested': False, 'limits': {field: '1' if field == 'budget_usd' else 2 for field in rehearsal.LIMIT_FIELDS},
             'agent_models': {owner: 'mock/synthetic-' + owner for owner in OWNERS}, 'request_count': 0,
-            'reserved_usd': '0', 'known_cost_usd': '0', 'unknown_cost_requests': 0,
+            'reserved_usd': '0', 'counted_usd': '0', 'known_cost_usd': '0', 'unknown_cost_requests': 0,
             'agents': [{'agent_id': owner, 'pending': 2, 'completed': 0, 'failed': 0, 'stopped': 0, 'uncertain': 0} for owner in OWNERS],
             'capabilities': ['rest', 'journal', 'inquire', 'library', 'roam'],
         }
@@ -140,6 +140,12 @@ class RehearsalReadAPI(unittest.TestCase):
             for secret in ('PRIVATE_BODY', 'RAW_PRIVATE', 'SECRET_KEY', 'INNERMOST'):
                 self.assertNotIn(secret, output)
         self.assertEqual(self.request(f'/api/rehearsals/{ID}/jobs')[1]['jobs'][0]['record_refs'], [{'kind': 'journal', 'id': 1}])
+
+    def test_the_run_summary_carries_the_counted_amount(self):
+        # Without it the pages fell back to the raw set-asides and showed those as spending.
+        self.summary.update({'reserved_usd': '13.26', 'counted_usd': '2.36'})
+        run = self.request(f'/api/rehearsals/{ID}')[1]
+        self.assertEqual((run['counted_usd'], run['reserved_usd']), ('2.36', '13.26'))
 
     def test_wrong_owner_request_adapter_is_not_relabelled(self):
         self.event['agent_id'] = 'siren'

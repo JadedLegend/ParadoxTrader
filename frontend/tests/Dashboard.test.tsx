@@ -49,22 +49,62 @@ describe('private-host dashboard', () => {
     const summary = await screen.findByRole('region', { name: 'Latest run summary' })
     expect(within(summary).getByText('Partial · Offline execution')).toBeTruthy()
     expect(within(summary).getByText(/Ended: 2026-11-12T00:15:00Z/)).toBeTruthy()
-    expect(within(summary).getByText('7 / 28')).toBeTruthy()
-    expect(within(summary).getByText('$0.10 / $1.00')).toBeTruthy()
+    expect(within(summary).getByText('7')).toBeTruthy()
+    expect(within(summary).getByText('$1.00')).toBeTruthy()
+    expect(summary.textContent).not.toContain('$0.10')  // A set-aside is never shown as spending.
     expect(within(summary).getByText('Unavailable')).toBeTruthy()
     expect(within(summary).getByText('3')).toBeTruthy()
-    const table = within(screen.getByRole('region', { name: 'Agent summary table' }))
-    for (const agent of REHEARSAL_AGENTS) {
-      const row = within(table.getByRole('rowheader', { name: new RegExp(agent.name) }).closest('tr')!)
-      expect(row.getByText(`mock/exact-${agent.id}`)).toBeTruthy()
-    }
-    expect(table.getAllByText(/Round 1: Journal/).length).toBe(1)
-    expect(table.getAllByText(/Choice not recorded/).length).toBe(12)
+    const panels = within(screen.getByRole('region', { name: 'Seven agents' })).getAllByRole('group')
+    expect(panels.map(panel => panel.getAttribute('aria-label'))).toEqual(REHEARSAL_AGENTS.map(agent => agent.name))
+    panels.forEach((panel, index) => {
+      expect((panel as HTMLDetailsElement).open).toBe(false)
+      expect(within(panel).getByText(`mock/exact-${REHEARSAL_AGENTS[index].id}`)).toBeTruthy()
+    })
     expect(screen.getByRole('link', { name: 'Open session details' }).getAttribute('href')).toBe('/rehearsal')
     expect(screen.getByRole('link', { name: 'Read journals' }).getAttribute('href')).toBe('/journals')
     expect(screen.getByText(/Market data, phase controls and wakes are not part of this host/)).toBeTruthy()
     expect(screen.queryByRole('combobox', { name: 'Run' })).toBeNull()
     expect(getStatus).not.toHaveBeenCalled()
+  })
+
+  it('opens one agent at a time on request and shows its actions', async () => {
+    renderPage()
+    const section = within(await screen.findByRole('region', { name: 'Seven agents' }))
+    const [tempest, siren, alchemist] = section.getAllByRole('group') as HTMLDetailsElement[]
+    await userEvent.setup().click(within(tempest).getByText('Tempest'))
+    expect(tempest.open).toBe(true)
+    expect(siren.open).toBe(false)
+    expect(within(tempest).getByText('Journal 2')).toBeTruthy()
+    expect(within(tempest).getByText('2 completed')).toBeTruthy()
+    expect(within(alchemist).getByText('1 failed')).toBeTruthy()
+    const actions = within(alchemist).getAllByRole('listitem', { hidden: true })
+    expect(actions.map(item => item.textContent)).toEqual(['1 Choice not recorded · Failed', '2 Choice not recorded · Failed'])
+    await userEvent.setup().click(within(tempest).getByText('Tempest'))
+    expect(tempest.open).toBe(false)
+  })
+
+  it('shows what was charged, and a hold only when one is waiting', async () => {
+    vi.mocked(getRehearsalRun).mockResolvedValue({ ...run(), reserved_usd: '13.259911311', counted_usd: '2.364', known_cost_usd: '2.324531287667',
+      limits: { ...run().limits, budget_usd: '2.807553308845' } })
+    renderPage()
+    const summary = await screen.findByRole('region', { name: 'Latest run summary' })
+    for (const value of ['$2.32', '$0.04', '$2.81']) expect(within(summary).getByText(value)).toBeTruthy()
+    expect(summary.textContent).not.toContain('13.2')
+  })
+
+  it('shows a hold smaller than a cent', async () => {
+    vi.mocked(getRehearsalRun).mockResolvedValue({ ...run(), counted_usd: '0.004', known_cost_usd: '0' })
+    renderPage()
+    const summary = await screen.findByRole('region', { name: 'Latest run summary' })
+    expect(within(summary).getByText('Held until charged')).toBeTruthy()
+    expect(within(summary).getByText('$0.0040')).toBeTruthy()
+  })
+
+  it('shows no hold line when everything counted has been charged', async () => {
+    vi.mocked(getRehearsalRun).mockResolvedValue({ ...run(), counted_usd: '2.324531287667', known_cost_usd: '2.324531287667' })
+    renderPage()
+    const summary = await screen.findByRole('region', { name: 'Latest run summary' })
+    expect(within(summary).queryByText('Held until charged')).toBeNull()
   })
 
   it('renders no write controls', async () => {

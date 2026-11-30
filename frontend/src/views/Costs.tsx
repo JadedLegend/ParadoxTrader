@@ -4,6 +4,7 @@ import { IS_PREVIEW, IS_PRIVATE_HOST, getRehearsalRequests, getUsageSummary, get
 import { REHEARSAL_AGENTS } from '../rehearsal/contracts'
 import type { RehearsalRequest, RehearsalRequestsResponse } from '../rehearsal/contracts'
 import { dollars as sessionDollars, label } from '../rehearsal/format'
+import { RunSpend, RUN_SPEND_NOTE } from '../rehearsal/RunSpend'
 import { useRecordedRun } from '../rehearsal/useRecordedRun'
 import agentFixture from '../preview/fixtures.json' with { type: 'json' }
 import type { UsageEvent, UsageEventsResponse, UsageSummary, UsageSummaryResponse } from '../usage/contracts'
@@ -274,14 +275,11 @@ function PrivateCosts() {
     {run && <section className="card" aria-label="Run cost summary">
       <h2 className="card-title">Run {run.run_id.slice(0, 8)} · {label(run.status)}</h2>
       <dl className="rehearsal-metrics">
-        <div><dt>Request admissions</dt><dd>{run.request_count} / {run.limits.max_requests}</dd></div>
-        <div><dt>Counted against the budget</dt><dd>{sessionDollars(run.counted_usd ?? run.reserved_usd)} / {sessionDollars(run.limits.budget_usd)}</dd></div>
-        <div><dt>Known cost</dt><dd>{sessionDollars(run.known_cost_usd)}</dd></div>
+        <RunSpend run={run} />
         <div><dt>Reported subtotal</dt><dd>{sessionDollars(run.reported_cost_usd)}</dd></div>
         <div><dt>Estimated subtotal</dt><dd>{sessionDollars(run.estimated_cost_usd)}</dd></div>
-        <div><dt>Unknown-cost requests</dt><dd>{run.unknown_cost_requests}</dd></div>
       </dl>
-      <p className="usage-meta">Missing costs are unknown, not free; reservations are not an invoice.</p>
+      <p className="usage-meta">{RUN_SPEND_NOTE}</p>
     </section>}
     {runId && <section className="card" aria-label="Costs per member" aria-busy={membersLoading}>
       <h2 className="card-title">Costs per member</h2>
