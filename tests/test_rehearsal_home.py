@@ -141,6 +141,16 @@ class HomeTests(unittest.TestCase):
         with self.assertRaises(RehearsalError):
             continue_home(self.store, started, finished)
 
+    def test_an_uncertain_day_is_carried_but_an_uncertain_rehearsal_or_open_day_is_not(self):
+        from core.runtime.rehearsal.home import carries_home
+        day = {"kind": "day"}
+        self.assertTrue(carries_home({**day, "status": "uncertain"}))
+        for status in ("prepared", "open", "running"):
+            self.assertFalse(carries_home({**day, "status": status}))
+        self.assertFalse(carries_home({"status": "uncertain"}))  # A rehearsal can still be resumed.
+        for status in ("completed", "partial", "stopped"):
+            self.assertTrue(carries_home({"status": status}))
+
     def test_must_continue_before_the_run_is_prepared_further(self):
         from core.runtime.rehearsal.controller import snapshot_profiles
         first = self.day()

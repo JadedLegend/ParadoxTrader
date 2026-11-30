@@ -29,9 +29,16 @@ SCHEMA_VERSION = 1
 CARRIED_STATUSES = ("completed", "partial", "stopped")
 CARRIED_FILES = (*(f"memory/{owner}.sqlite3" for owner in OWNERS), "witness.sqlite3",
                  "trade_queue.sqlite3", "calls.sqlite3", "notebook.sqlite3", "left_off.sqlite3")
+# A day segment left uncertain is finished too: the heartbeat closes it and never
+# resumes it. Its unanswered request stays there; what was written is the home's.
 CARRIED_REF_KINDS = ("journal", "episode", "inquiry")
 MAX_LOOKBACK = 3
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+
+def carries_home(run):
+    """Whether a later run may continue from this one's memory."""
+    return run["status"] in CARRIED_STATUSES or (run["status"] == "uncertain" and run.get("kind") == "day")
 
 
 def _validate(value):
@@ -140,7 +147,7 @@ def continue_home(store, run_id, previous_run_id):
     current, previous = store.get_run(run_id), store.get_run(previous_run_id)
     if current["status"] != "prepared" or current.get("started_at"):
         raise RehearsalError("home_run_already_started")
-    if previous["status"] not in CARRIED_STATUSES:
+    if not carries_home(previous):
         raise RehearsalError("home_previous_run_not_finished")
     if store.get_manifest(run_id)["mode"] != store.get_manifest(previous_run_id)["mode"]:
         raise RehearsalError("home_mode_mismatch")

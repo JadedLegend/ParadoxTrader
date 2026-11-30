@@ -49,7 +49,7 @@ import sqlite3
 from zoneinfo import ZoneInfo
 
 from .calls import CALLS_FILE, CallStore, settle_open_calls
-from .home import CARRIED_STATUSES, continue_home, read_home
+from .home import carries_home, continue_home, read_home
 from .provider import ProviderError
 from .store import MAX_WAKES_PER_AGENT, OWNERS, RehearsalConflict, RehearsalError
 
@@ -309,7 +309,7 @@ class Heartbeat:
         """The newest finished run that belongs to the home: one that started,
         or one that was linked (and so carried the home) before it was stopped."""
         for run in runs:
-            if run["status"] in CARRIED_STATUSES and (
+            if carries_home(run) and (
                     run.get("started_at") or read_home(self.store, run["run_id"]) is not None):
                 return run["run_id"]
         return None
