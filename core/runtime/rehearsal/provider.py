@@ -481,7 +481,9 @@ class OpenRouterTransport:
             try:
                 data = response.json()
             except Exception:
-                raise ProviderError("invalid_response") from None
+                if event["outcome"] != "http_error":
+                    raise ProviderError("invalid_response") from None
+                data = None  # An error page that is not JSON: its status still says what happened.
             event.update(_usage_metadata(data))
             upstream_provider = _provider(data)
             if type(status) is not int or not 200 <= status < 300:

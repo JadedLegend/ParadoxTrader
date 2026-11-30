@@ -4,7 +4,7 @@ from decimal import Decimal
 import socket
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from core.runtime.rehearsal.provider import (
     AGENT_IDS, CAPABILITIES, LIMIT_CEILINGS, ManifestError, OpenRouterTransport,
@@ -149,6 +149,26 @@ class ProviderTests(unittest.TestCase):
                 with self.assertRaisesRegex(ProviderError, code):
                     self.call(Response(status=status))
                 self.assertEqual(self.store.list_requests(self.run_id)["events"][0]["failure_code"], code)
+
+    def test_an_unreadable_error_body_is_still_classified_by_its_status(self):
+        for status, code in {302: "http_rejected", 429: "http_rejected", 502: "http_unconfirmed"}.items():
+            with self.subTest(status=status):
+                self.setUp()
+                response = Response(status=status)
+                response.json = Mock(side_effect=ValueError("not JSON"))
+                with self.assertRaisesRegex(ProviderError, code):
+                    self.call(response)
+                event = self.store.list_requests(self.run_id)["events"][0]
+                self.assertEqual((event["outcome"], event["failure_code"]), ("http_error", code))
+                counted = Decimal(self.store.get_run(self.run_id)["counted_usd"])
+                (self.assertEqual if code == "http_rejected" else self.assertGreater)(counted, 0)
+
+    def test_an_unreadable_success_body_stays_held(self):
+        response = Response()
+        response.json = Mock(side_effect=ValueError("not JSON"))
+        with self.assertRaisesRegex(ProviderError, "invalid_response"):
+            self.call(response)
+        self.assertGreater(Decimal(self.store.get_run(self.run_id)["counted_usd"]), 0)
 
     def test_no_implicit_key(self):
         for key in (None, "", "\nsecret", "has whitespace"):
