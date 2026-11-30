@@ -700,6 +700,10 @@ class RehearsalController:
             return messages  # Old/manual staged choices do not invent offers.
         continuity = details["private_context"]["continuity"]
         cap = self.manifest["limits"]["max_input_bytes"]
+        left_off = details["private_context"].get("left_off")
+        if left_off:
+            # The provider checks the required activity and frozen line together before reserving spend.
+            messages = [messages[0], {"role": "user", "content": left_off}, *messages[1:]]
         notes = continuity_message(continuity)
         for skill in reversed(_open_skill_messages(details["private_context"], current_skill=current_skill)):
             # Newest first; a skill that would push out the owner's notes is set down.

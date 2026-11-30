@@ -55,6 +55,14 @@ class LeftOffStoreTests(Blocked):
                 with self.subTest(statement=statement), self.assertRaises(sqlite3.IntegrityError):
                     connection.execute(statement)
 
+    def test_reads_never_create_or_initialize_the_store(self):
+        self.assertEqual((self.lines.set_at(), self.lines.latest("tempest")), ({}, None))
+        self.assertFalse(self.path.exists())  # Reading a missing store creates nothing.
+        self.path.write_bytes(b"")
+        self.assertEqual((self.lines.set_at(), self.lines.latest("tempest")), ({}, None))
+        with sqlite3.connect(self.path) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0], 0)
+
     def test_the_heartbeat_page_gets_a_time_never_the_text(self):
         self.add("tempest-r1", "a private plan")
         times = self.lines.set_at()
@@ -88,8 +96,12 @@ class LeftOffWakeTests(Blocked):
         self.choices, self.pages = {}, {}
         scripted = ScriptedHTTP()
 
+        self.activities = []
+
         def http(url, *, json=None, **kwargs):
             text = "\n".join(str(m.get("content", "")) for m in (json or {}).get("messages", []))
+            if "REHEARSAL ACTIVITY" in text:
+                self.activities.append(text)
             for owner, queue in self.choices.items():
                 if "REHEARSAL CHOICE" in text and f"Stable owner ID: {owner}" in text and queue:
                     content = queue.pop(0)
@@ -131,6 +143,35 @@ class LeftOffWakeTests(Blocked):
         self.wake("siren")
         self.assertNotIn("My own private plan.", self.pages["siren"][0])
         self.assertNotIn("WHERE YOU LEFT OFF", self.pages["siren"][0])
+
+    def test_the_activity_request_keeps_the_thread_too(self):
+        self.choices["tempest"] = ['{"action":"rest","next":"Roam toward the volatility gap."}',
+                                   '{"action":"roam"}']
+        self.wake(step=(1, 2))
+        job = self.wake(step=(2, 2))
+        self.assertEqual((job["status"], job["action"]), ("completed", "roam"))
+        self.assertEqual(len(self.activities), 1)  # The roam itself is a separate request.
+        self.assertIn("Roam toward the volatility gap.", self.activities[0])
+
+    def test_activity_at_input_cap_is_refused_before_a_second_request(self):
+        self.choices["tempest"] = ['{"action":"rest","next":"Compare volatility."}', '{"action":"roam"}']
+        self.wake(step=(1, 2))
+        assemble = RehearsalController._activity_continuity
+
+        def at_capacity(controller, job, messages, details, **kwargs):
+            # Use the real encoder and the prepared profile. The activity alone fits exactly.
+            messages = [dict(message) for message in messages]
+            room = controller.manifest["limits"]["max_input_bytes"] - controller._input_size(job, messages)
+            self.assertGreater(room, 0)
+            messages[-1]["content"] += "x" * room
+            return assemble(controller, job, messages, details, **kwargs)
+
+        with patch.object(RehearsalController, "_activity_continuity", at_capacity):
+            job = self.wake(step=(2, 2))
+        self.assertEqual((job["status"], job["failure_code"]), ("failed", "input_bound_exceeded"))
+        self.assertEqual(job["request_count"], 1)  # Only the choice was admitted.
+        self.assertEqual(self.activities, [])
+
 
     def test_every_page_tells_the_agent_how_to_leave_one(self):
         self.choices["tempest"] = ['{"action":"rest"}']
