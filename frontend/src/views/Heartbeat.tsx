@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getHeartbeat, type HeartbeatCalls, type HeartbeatView, type HeartbeatWake } from '../api'
 import { REHEARSAL_AGENTS } from '../rehearsal/contracts'
+import { cents } from '../rehearsal/format'
 
 // The heartbeat page (docs/specs/HEARTBEAT_PAGE.md): read-only. It never wakes,
 // pauses or changes anything, and shows no key and no agent's private notes.
@@ -13,12 +14,6 @@ function clock(iso: string | null | undefined) {
   if (!iso) return ''
   const moment = new Date(iso)
   return Number.isNaN(moment.getTime()) ? '' : moment.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-}
-
-function money(value: string | undefined) {
-  const amount = Number(value)
-  if (value === undefined || !Number.isFinite(amount)) return 'Unavailable'
-  return `$${amount < 0.01 && amount > 0 ? amount.toFixed(4) : amount.toFixed(2)}`
 }
 
 function nowLine(view: HeartbeatView) {
@@ -115,12 +110,12 @@ export default function Heartbeat() {
         </div>
         <div className="stat-tile">
           <div className="stat-label">Spent today</div>
-          <div className="stat-value">{money(today?.spent_usd)}</div>
-          <div className="stat-sub">of {money(today?.daily_budget_usd)} a day{today?.spent_complete === false ? ' · some costs not reported yet' : ''}</div>
+          <div className="stat-value">{cents(today?.spent_usd)}</div>
+          <div className="stat-sub">of {cents(today?.daily_budget_usd)} a day{today?.spent_complete === false ? ' · some costs not reported yet' : ''}</div>
         </div>
         <div className="stat-tile">
           <div className="stat-label">Counted against the budget</div>
-          <div className="stat-value">{money(today?.counted_usd)}</div>
+          <div className="stat-value">{cents(today?.counted_usd)}</div>
           <div className="stat-sub">What was charged, plus holds for replies still awaiting a price</div>
         </div>
       </div>

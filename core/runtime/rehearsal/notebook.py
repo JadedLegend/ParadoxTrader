@@ -82,6 +82,23 @@ class NotebookStore:
         connection.executescript(_SCHEMA)
         return connection
 
+    def _read_connection(self):
+        """A read-only connection, or None: reads never create or initialize the store."""
+        if not self.path.is_file():
+            return None
+        connection = sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA query_only=ON")
+            tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        except BaseException:
+            connection.close()
+            raise
+        if {"lines", "composts"} <= tables:
+            return connection
+        connection.close()  # An empty or foreign file holds no lines.
+        return None
+
     @staticmethod
     def _since(connection, agent_id):
         row = connection.execute("SELECT MAX(last_line_id) FROM composts WHERE agent_id=?", (agent_id,)).fetchone()
@@ -96,9 +113,10 @@ class NotebookStore:
 
     def page(self, agent_id):
         """(kept lines, lines that did not fit) since the last compost, oldest first."""
-        if not self.path.exists():
+        connection = self._read_connection()
+        if connection is None:
             return [], []
-        with closing(self._connect()) as connection:
+        with closing(connection):
             return self._page(connection, agent_id)
 
     def add(self, agent_id, *, run_id, wake_id, content, now=None):
@@ -145,9 +163,10 @@ class NotebookStore:
 
     def sizes(self):
         """Characters used per agent, for the Heartbeat page. Never the text."""
-        if not self.path.exists():
+        connection = self._read_connection()
+        if connection is None:
             return {}
-        with closing(self._connect()) as connection:
+        with closing(connection):
             agents = [row[0] for row in connection.execute("SELECT DISTINCT agent_id FROM lines")]
             return {agent: _used(self._page(connection, agent)[0]) for agent in agents}
 

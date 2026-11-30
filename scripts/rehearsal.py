@@ -130,9 +130,9 @@ def main(argv=None):
                                 fetch_catalog=args.fetch_catalog, budget_usd=args.budget_usd)
         if args.continues_from:
             # Check the earlier run before creating anything for the new one.
-            from core.runtime.rehearsal.home import CARRIED_STATUSES
+            from core.runtime.rehearsal.home import carries_home
             previous = store.get_run(args.continues_from)
-            if previous['status'] not in CARRIED_STATUSES:
+            if not carries_home(previous):
                 raise ValueError('home_previous_run_not_finished')
             if previous['mode'] != manifest['mode']:
                 raise ValueError('home_mode_mismatch')
