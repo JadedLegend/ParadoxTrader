@@ -8,8 +8,6 @@ permission:
   grep: allow
   edit:
     "*": ask
-    "**/*": ask
-    "**/*.md": ask
   bash:
     "*": ask
     "python3 -B -m unittest*": allow

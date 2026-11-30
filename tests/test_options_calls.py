@@ -15,7 +15,8 @@ from unittest.mock import patch
 from core.market.options import options_evidence
 from core.runtime.rehearsal.calls import (
     CALL_OPTIONS, CALLS_FILE, CallRefused, CallStore,
-    call_results_line, open_calls_line, settle_open_calls, settle_option_call, settle_vol_call,
+    _exchange_sessions_after, call_results_line, open_calls_line, settle_open_calls,
+    settle_option_call, settle_vol_call,
 )
 from core.runtime.rehearsal.controller import RehearsalController, validate_choice
 from core.runtime.rehearsal.examples import ScriptedHTTP, ScriptedResponse
@@ -352,6 +353,10 @@ class VolCallStoreTests(Blocked):
         record_as_of(7)
         [row] = self.calls.open_vol_calls("tempest")
         self.assertEqual(row["trading_days"], 2)
+
+    def test_bush_mourning_closure_does_not_count_toward_vol_horizon(self):
+        # The XNYS calendar's historical range includes the 2018 closure.
+        self.assertEqual(_exchange_sessions_after("2018-12-04", "2018-12-06"), 1)
 
 
 class VolSettleTests(Blocked):

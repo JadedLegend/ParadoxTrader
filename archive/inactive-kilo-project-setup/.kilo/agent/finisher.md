@@ -6,11 +6,6 @@ permission:
   read: allow
   edit:
     "*": ask
-    "**/*.py": ask
-    "**/*.ts": ask
-    "**/*.tsx": ask
-    "docs/*.md": allow
-    "docs/**/*.md": allow
     "docs/*.md": allow
     "README.md": allow
     "TODO.md": allow

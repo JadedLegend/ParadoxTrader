@@ -363,7 +363,7 @@ def _vol_entry(options, symbol, expiry, now):
         raise CallRefused("call_contract_not_shown")
     price_dec, price_text, price_moment = _snapshot_underlying(options, now)
     entry_session = _session(price_moment)
-    trading_days = _vol_sessions_after(entry_session, expiry)
+    trading_days = _exchange_sessions_after(entry_session, expiry)
     if trading_days < 2:
         raise CallRefused("call_horizon_too_short")
     by_strike = {}
@@ -406,82 +406,6 @@ def _vol_entry(options, symbol, expiry, now):
         "quote_time": max(quote_times).isoformat(),
         "feed": str(options.get("source") or options.get("feed") or "alpaca-options indicative delayed"),
     }
-
-
-def _observed_holiday(day):
-    """Return NYSE observed date for a fixed-date holiday."""
-    if day.weekday() == 5:
-        return day - timedelta(days=1)
-    if day.weekday() == 6:
-        return day + timedelta(days=1)
-    return day
-
-
-def _easter_sunday(year):
-    """Return Gregorian Easter Sunday for ``year``."""
-    a = year % 19
-    b, c = divmod(year, 100)
-    d, e = divmod(b, 4)
-    f = (b + 8) // 25
-    g = (b - f + 1) // 3
-    h = (19 * a + b - d - g + 15) % 30
-    i, k = divmod(c, 4)
-    l = (32 + 2 * e + 2 * i - h - k) % 7
-    m = (a + 11 * h + 22 * l) // 451
-    month, day = divmod(h + l - 7 * m + 114, 31)
-    return date(year, month, day + 1)
-
-
-def _nth_weekday(year, month, weekday, n):
-    """Return the nth ``weekday`` (0=Mon) in ``year``-``month``."""
-    first = date(year, month, 1)
-    offset = (weekday - first.weekday()) % 7
-    return first + timedelta(days=offset + 7 * (n - 1))
-
-
-def _last_weekday(year, month, weekday):
-    """Return the last ``weekday`` (0=Mon) in ``year``-``month``."""
-    next_month = date(year + (month == 12), (month % 12) + 1, 1)
-    last = next_month - timedelta(days=1)
-    offset = (last.weekday() - weekday) % 7
-    return last - timedelta(days=offset)
-
-
-def _nyse_holidays(year):
-    """Return NYSE full-day market holidays and known closures for ``year``."""
-    jan1 = date(year, 1, 1)
-    # NYSE Rule 7.2 observes Sunday Jan 1 on Jan 2, never Saturday Jan 1 on Dec 31.
-    holidays = {
-        jan1 + timedelta(days=1) if jan1.weekday() == 6 else jan1,
-        _nth_weekday(year, 2, 0, 3),
-        _easter_sunday(year) - timedelta(days=2),
-        _last_weekday(year, 5, 0),
-        _observed_holiday(date(year, 7, 4)),
-        _nth_weekday(year, 9, 0, 1),
-        _nth_weekday(year, 11, 3, 4),
-        _observed_holiday(date(year, 12, 25)),
-    }
-    if year >= 1998:
-        holidays.add(_nth_weekday(year, 1, 0, 3))
-    if year >= 2022:
-        holidays.add(_observed_holiday(date(year, 6, 19)))
-    if year == 2025:
-        holidays.add(date(2025, 1, 9))  # National day of mourning for Jimmy Carter.
-    return holidays
-
-
-def _vol_sessions_after(entry_session, expiry):
-    """Count regular US equity sessions after entry, through expiry inclusive."""
-    if expiry <= entry_session:
-        return 0
-    day, count = date.fromisoformat(entry_session), 0
-    end = date.fromisoformat(expiry)
-    holidays = set().union(*(_nyse_holidays(y) for y in range(day.year, end.year + 1)))
-    while day < end:
-        day += timedelta(days=1)
-        if day.weekday() < 5 and day not in holidays:
-            count += 1
-    return count
 
 
 def _optional_decimal(value):
@@ -980,7 +904,7 @@ def settle_vol_call(call, closes, sessions, today, *, completed_today=True):
             # excluding today's session while its closing bar is still forming.
             through = today if completed_today else (date.fromisoformat(today) - timedelta(days=1)).isoformat()
             try:
-                waited = _vol_sessions_after(expiry, through)
+                waited = _exchange_sessions_after(expiry, through)
             except CallRefused:
                 pass  # Outside the calendar's coverage; keep waiting for observed sessions.
         if waited >= SETTLE_GRACE_SESSIONS:
