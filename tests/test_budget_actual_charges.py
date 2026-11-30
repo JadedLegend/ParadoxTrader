@@ -72,6 +72,14 @@ class CountedTests(unittest.TestCase):
         self.request(1, outcome="not_sent")
         self.assertEqual(self.counted(), "0")
 
+    def test_an_error_that_might_still_be_billed_stays_held(self):
+        self.request(0, outcome="http_error", failure_code="http_unconfirmed")  # A 5xx or a timed-out 408.
+        self.request(1, outcome="http_error", failure_code="http_rejected",
+                     usage={"cost_usd": "0.001", "cost_status": "estimated"})  # An estimate is a charge not known yet.
+        self.assertEqual(self.counted(), "0.2")
+        with self.assertRaises(RehearsalBudgetExceeded):
+            self.request(2)
+
     def test_a_reply_without_a_reported_charge_stays_held(self):
         self.request(0, outcome="success")
         self.request(1, outcome="invalid_response")

@@ -17,8 +17,8 @@ Each request counts against the budget as:
 | The request | Counts |
 |---|---|
 | Finished, and the provider **reported** its charge, whether or not the reply was usable | that reported charge |
-| Refused with an HTTP error, or never sent, with no charge reported | nothing |
-| In flight, uncertain, or a reply whose charge is unknown or only estimated | its full set-aside |
+| Refused outright (HTTP 3xx or 4xx, except a 408 time-out), or never sent, with no charge reported | nothing |
+| In flight, uncertain, a server failure (5xx) or 408, or a reply whose charge is unknown or only estimated | its full set-aside |
 
 A request is set aside in full before it's sent, so the guard can never admit more than
 the budget allows, even with several requests in flight. A reported charge above its
@@ -33,7 +33,8 @@ an open wake. Raising it still opens a new segment at the next wake.
 - Failed replies used to keep their full set-aside. Checked against the owner's key: since
   it was saved (Nov 22), the app's recorded charges came to $7.5034 and OpenRouter showed
   $7.50 spent. The 49 requests with no reported price therefore cost about nothing, while
-  they and the failed replies held $1.27 of budget between them.
+  they and the failed replies held $1.27 of budget between them. Every HTTP refusal on record
+  was a 429 (56) or a 404 (4).
 - The API left `counted_usd` out, so the pages showed the raw set-asides as if they were
   spending ($13.26 for a run that cost $2.32). It is now included, and the pages show
   what was spent, with any hold on its own line.
@@ -57,7 +58,7 @@ uses it:
   would have been refused before.
 - A failed reply counts only its reported charge; a refused or never-sent request with no
   charge counts nothing.
-- In flight, uncertain, unknown-cost and estimated-cost requests all count in full.
+- In flight, uncertain, server-failure, unknown-cost and estimated-cost requests all count in full.
 - Lowering the budget stops the next request in a day that is already open.
 - The budget still refuses a request that would pass it.
 - The heartbeat keeps waking after the old set-aside total would have stopped it.

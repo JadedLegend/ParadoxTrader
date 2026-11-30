@@ -140,6 +140,16 @@ class ProviderTests(unittest.TestCase):
             self.call(Response(status=302))
         self.assertEqual(len(self.calls), 1)
 
+    def test_only_a_plain_refusal_is_called_rejected(self):
+        cases = {400: "http_rejected", 404: "http_rejected", 429: "http_rejected",
+                 408: "http_unconfirmed", 500: "http_unconfirmed", 502: "http_unconfirmed", 504: "http_unconfirmed"}
+        for status, code in cases.items():
+            with self.subTest(status=status):
+                self.setUp()  # A fresh run and wake for each answer.
+                with self.assertRaisesRegex(ProviderError, code):
+                    self.call(Response(status=status))
+                self.assertEqual(self.store.list_requests(self.run_id)["events"][0]["failure_code"], code)
+
     def test_no_implicit_key(self):
         for key in (None, "", "\nsecret", "has whitespace"):
             with self.subTest(key=key), self.assertRaises(ProviderError):

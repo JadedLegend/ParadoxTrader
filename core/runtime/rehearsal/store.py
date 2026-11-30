@@ -474,9 +474,10 @@ def counted_usd(request):
     """What one request counts against the budget (docs/specs/BUDGET_ACTUAL_CHARGES.md).
 
     What the provider charged, whether or not the reply was usable. A request
-    refused with an HTTP error or never sent, with no charge reported, counts
-    nothing. The worst-case set-aside is held only while the charge is not
-    known: in flight, uncertain, or a reply with no reported charge.
+    refused outright (``http_rejected``) or never sent, with no charge reported,
+    counts nothing. The worst-case set-aside is held while the charge is not
+    known: in flight, uncertain, an error that might still be billed, or a reply
+    whose charge is missing or only estimated.
     """
     reserved = Decimal(request["reserved_usd"])
     if request["outcome"] in ("in_flight", "uncertain"):
@@ -484,7 +485,10 @@ def counted_usd(request):
     usage = json.loads(request["usage"]) if request["usage"] else {}
     if usage.get("cost_status") == "reported" and usage.get("cost_usd") is not None:
         return Decimal(usage["cost_usd"])
-    return Decimal(0) if request["outcome"] in ("http_error", "not_sent") else reserved
+    if usage.get("cost_status") == "estimated":
+        return reserved
+    refused = request["outcome"] == "http_error" and request["failure_code"] == "http_rejected"
+    return Decimal(0) if refused or request["outcome"] == "not_sent" else reserved
 
 
 def _usage(raw):
@@ -843,7 +847,7 @@ class RehearsalStore:
         counted = Decimal(0)
         known = Decimal(0)
         unknown = 0
-        requests = connection.execute("SELECT reserved_usd,usage,outcome FROM requests").fetchall()
+        requests = connection.execute("SELECT reserved_usd,usage,outcome,failure_code FROM requests").fetchall()
         for request in requests:
             reserved = decimal_add(reserved, Decimal(request["reserved_usd"]))
             counted = decimal_add(counted, counted_usd(request))
@@ -1312,7 +1316,7 @@ class RehearsalStore:
                 raise RehearsalConflict("committed output must not be regenerated")
             if input_bytes > limits["max_input_bytes"] or max_output_tokens > limits["max_output_tokens"]:
                 raise RehearsalBudgetExceeded("request input or output limit exceeded")
-            requests = connection.execute("SELECT reserved_usd,usage,outcome,wake_id,activity FROM requests").fetchall()
+            requests = connection.execute("SELECT reserved_usd,usage,outcome,failure_code,wake_id,activity FROM requests").fetchall()
             if any(request["wake_id"] == wake_id and request["outcome"] in ("uncertain", "in_flight") for request in requests):
                 raise RehearsalConflict("unresolved request must not be resent")
             choice_request = activity in ("choice", "choose_action")
