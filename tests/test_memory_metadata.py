@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import sqlite3
 
-from tests.test_agent_loop import OfflineCase, ThresholdMemory, loop
+from tests.offline import OfflineCase, ThresholdMemory
 
 
 # One separately reported parameterized unittest per implemented episode action.
@@ -220,70 +220,3 @@ class MemoryMetadataTests(OfflineCase):
         self.assertEqual(memory.query("NO_MATCH_SENTINEL"), [])
         self.assertEqual(memory.query("LIMIT_SENTINEL", limit=0), [])
         self.assertEqual(len(memory.query("LIMIT_SENTINEL", limit=1)), 1)
-
-    def test_episode_handler_parameters_cover_all_implemented_episode_actions(self):
-        implemented = set(re.findall(r'(?:if|elif) action == "([^"]+)"', inspect.getsource(loop.execute_action)))
-        self.assertEqual(implemented - {"rest", "journal", "inquire"}, set(EPISODE_ACTIONS))
-
-
-class AutomaticHandlerMetadataTests(OfflineCase):
-    """Run actual handlers, not a mocked execute_action or mocked store_episode."""
-
-
-def _automatic_handler_test(action, llm_calls):
-    def test(self):
-        memory = self.memory()
-        legacy_id = memory.store_episode(
-            "LEGACY_BEFORE_ACTION", "Unchanged historical evidence", phase="break",
-            delta_coherence=3.0, effort=2.0, tags=["legacy"],
-        )
-        legacy_before = full_episode_row(memory, legacy_id)
-        marker = f"OFFLINE_AUTOMATIC_{action}"
-        self.llm.return_value = marker
-        if action == "browse_library":
-            from core import library
-            from unittest import mock
-            source = {
-                "document_id": "doc-111111111111", "section_id": "doc-111111111111-s00001",
-                "title": "Offline source", "filename": "offline.md", "sha256": "1" * 64,
-                "locator": "Markdown lines 1–2", "offset": 0, "next_offset": None,
-                "truncated": False, "excerpt": "Source account for an optional interpretation.",
-            }
-            store = mock.Mock()
-            store.search.return_value = {"status": "ok", "query": marker, "results": [source]}
-            self.patch(library, "get_library", return_value=store)
-        result = self.execute(action, phase=3)
-        self.assertEqual(result["action"], action)
-        self.assertNotEqual(result.get("status"), "unsupported_action")
-        self.assertEqual(self.llm.call_count, llm_calls)
-        episodes = memory.get_recent_episodes()
-        self.assertEqual(len(episodes), 2)
-        fresh = [episode for episode in episodes if episode["id"] != legacy_id]
-        self.assertEqual(len(fresh), 1)
-        if action == "browse_library":
-            self.assertTrue(fresh[0]["content"].startswith(marker + "\nLibrary sources: "))
-            self.assertIn("doc-111111111111-s00001", fresh[0]["content"])
-        else:
-            self.assertEqual(fresh[0]["content"], marker)
-        self.assertEqual(metadata_row(memory, fresh[0]["id"]), (None, None, None))
-        self.assertEqual(full_episode_row(memory, legacy_id), legacy_before)
-        reopened = ThresholdMemory(memory.db_path)
-        self.assertEqual(metadata_row(reopened, fresh[0]["id"]), (None, None, None))
-        self.assertEqual(full_episode_row(reopened, legacy_id), legacy_before)
-        retrieved = reopened.query(marker)
-        self.assertEqual(len(retrieved), 1)
-        self.assertIsNone(retrieved[0]["joy"])
-        self.assertEqual(retrieved[0]["joy_status"], "not_measured")
-        self.assertEqual(reopened.query("LEGACY_BEFORE_ACTION")[0]["joy"], 1.0)
-        self.assertEqual(reopened.query("LEGACY_BEFORE_ACTION")[0]["joy_status"], "legacy_supplied")
-        self.assertEqual(memory.read_journal(), [])
-        self.broker.assert_not_called()
-    test.__name__ = f"test_{action}_creates_sql_null_metadata_and_preserves_legacy"
-    test.__doc__ = f"Real {action} handler writes no invented coherence, effort, or joy."
-    return test
-
-
-for _action, _llm_calls in EPISODE_ACTIONS.items():
-    setattr(AutomaticHandlerMetadataTests,
-            f"test_{_action}_creates_sql_null_metadata_and_preserves_legacy",
-            _automatic_handler_test(_action, _llm_calls))

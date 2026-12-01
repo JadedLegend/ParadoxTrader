@@ -142,7 +142,7 @@ def _open_skill_messages(private_context, *, current_skill=None):
     return messages[max(0, len(messages) - slots):]
 
 
-def decision_metadata(manifest, job, snapshot, continuity):
+def decision_metadata(manifest, job, snapshot, continuity, budget_ceiling=None):
     """Frozen offers/limits and a shared admission observation, not a reservation.
 
     Prices are per-token catalog rates. Input uses the gateway's conservative
@@ -163,7 +163,10 @@ def decision_metadata(manifest, job, snapshot, continuity):
                   "basis": "catalog_upper_bound"} for action in CAPABILITIES]
     reserved = Decimal(snapshot["reserved_usd"])
     counted = Decimal(snapshot.get("counted_usd", snapshot["reserved_usd"]))
-    remaining = max(Decimal(0), decimal_add(Decimal(limits["budget_usd"]), counted.copy_negate()))
+    budget = Decimal(limits["budget_usd"])
+    if budget_ceiling is not None:  # The owner's budget as it is now, as reserve_request enforces it.
+        budget = min(budget, budget_ceiling)
+    remaining = max(Decimal(0), decimal_add(budget, counted.copy_negate()))
     return {"schema_version": 1, "offered_actions": list(CAPABILITIES), "action_costs": costs,
             "constraints": limits,
             "admission_snapshot": {"reserved_usd": decimal_text(reserved),
@@ -490,7 +493,9 @@ class RehearsalController:
     def _new_decision_context(self, job):
         continuity = owner_continuity(self.store, self.run_id, job)
         # Exactly one shared ledger observation; this does not reserve anything.
-        metadata = decision_metadata(self.manifest, job, self.store.get_run(self.run_id), continuity)
+        metadata = decision_metadata(
+            self.manifest, job, self.store.get_run(self.run_id), continuity,
+            None if self.store.budget_ceiling is None else self.store.budget_ceiling(self.run_id))
         instructions = CHOICE_INSTRUCTIONS
         step = getattr(self, "_step", None)
         if step and step[1] > 1:
