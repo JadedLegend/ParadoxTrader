@@ -10,17 +10,13 @@ OpenRouterTransport(explicit_key, http_post=offline_post). The latter is marked
 is_live=False when HTTP is injected; real execution requires an explicit live
 transport. generate requires the shared store, controller token and stable wake.
 """
-from datetime import datetime, timezone
 from decimal import Decimal, localcontext
 import json
 import math
 import re
 import time
-from uuid import uuid4
-from threading import Lock
 
-from core.usage.pricing import PricingTable, decimal_text, decimal_value, validate_model
-from core.usage.store import UsageStore
+from core.usage.pricing import decimal_text, decimal_value, validate_model
 
 AGENT_IDS = ("tempest", "siren", "alchemist", "weaver", "oracle", "shadow", "paradox_hunter")
 CAPABILITIES = ("rest", "journal", "inquire", "library", "roam")
@@ -392,8 +388,6 @@ class OpenRouterTransport:
         self._api_key = api_key
         self._http_post = http_post
         self.is_live = http_post is None if is_live is None else is_live
-        self._ledger_lock = Lock()
-        self._ledgers = {}
 
     def generate(self, *, store, run_id, token, wake_id, agent_id, activity,
                  messages, system_prompt=None, validator=None):
@@ -432,20 +426,12 @@ class OpenRouterTransport:
         if post is None:
             import requests
             post = requests.post
-        ledger_path = str(store.safe_run_file(run_id, "usage.sqlite3"))
-        with self._ledger_lock:
-            if ledger_path not in self._ledgers:
-                self._ledgers[ledger_path] = UsageStore(ledger_path, PricingTable())
-            usage_store = self._ledgers[ledger_path]
         store.assert_active(run_id, token)
         request_id = store.reserve_request(run_id, wake_id, token, agent_id=agent_id,
                                            activity=activity, model=model, input_bytes=input_bytes,
                                            max_output_tokens=limits["max_output_tokens"],
                                            reserved_usd=decimal_text(reserved))
-        event = {"event_id": str(uuid4()), "call_id": request_id, "wake_id": wake_id,
-                 "agent_id": agent_id, "activity": activity, "provider": "openrouter",
-                 "model": model, "attempt": 1, "created_at": datetime.now(timezone.utc).isoformat(),
-                 "http_status": None, "outcome": "transport_error", **_usage_metadata(None)}
+        outcome, usage = "transport_error", _usage_metadata(None)
         started = time.perf_counter()
         upstream_provider = None
         failure = None
@@ -475,16 +461,14 @@ class OpenRouterTransport:
             except Exception:
                 raise ProviderError("transport_unconfirmed", uncertain=True) from None
             status = getattr(response, "status_code", None)
-            if type(status) is int and 100 <= status <= 599:
-                event["http_status"] = status
-            event["outcome"] = "http_error" if type(status) is int and not 200 <= status < 300 else "invalid_response"
+            outcome = "http_error" if type(status) is int and not 200 <= status < 300 else "invalid_response"
             try:
                 data = response.json()
             except Exception:
-                if event["outcome"] != "http_error":
+                if outcome != "http_error":
                     raise ProviderError("invalid_response") from None
                 data = None  # An error page that is not JSON: its status still says what happened.
-            event.update(_usage_metadata(data))
+            usage = _usage_metadata(data)
             upstream_provider = _provider(data)
             if type(status) is not int or not 200 <= status < 300:
                 # A plain refusal is never billed. A server failure or a timeout might be.
@@ -492,7 +476,7 @@ class OpenRouterTransport:
                 raise ProviderError("http_rejected" if refused else "http_unconfirmed")
             if not isinstance(data, dict) or data.get("error") is not None:
                 raise ProviderError("provider_rejected")
-            if event["response_model"] is not None and event["response_model"] != model:
+            if usage["response_model"] is not None and usage["response_model"] != model:
                 raise ProviderError("returned_model_mismatch")
             choices = data.get("choices")
             if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
@@ -515,35 +499,16 @@ class OpenRouterTransport:
                     validator(content)
             except Exception:
                 raise ProviderError("invalid_activity_output") from None
-            event["outcome"] = "success"
+            outcome = "success"
             return content
         except ProviderError as error:
             failure = error
             raise
         finally:
-            event["duration_ms"] = max(0, (time.perf_counter() - started) * 1000)
-            # Persist ledger before control completion. If a process dies here,
-            # recovery remains conservative; never infer missing cost as free.
-            try:
-                usage_store.record(event)
-            except Exception:
-                # Accounting failure is not permission to replay a paid request.
-                if failure is None:
-                    failure = ProviderError("usage_recording_failed", uncertain=True)
+            # The one record of this charge, written with the request it belongs to. If a
+            # process dies first, recovery holds the set-aside; a missing cost is never free.
             store.finish_request(run_id, request_id,
-                                 outcome="uncertain" if failure and failure.uncertain else event["outcome"],
-                                 response_model=event["response_model"], provider=upstream_provider,
-                                 duration_ms=event["duration_ms"], usage=_usage_metadata(event_to_response(event)),
+                                 outcome="uncertain" if failure and failure.uncertain else outcome,
+                                 response_model=usage["response_model"], provider=upstream_provider,
+                                 duration_ms=max(0, (time.perf_counter() - started) * 1000), usage=usage,
                                  failure_code=failure.code if failure else None, finish_reason=finish_reason)
-            if failure is not None and failure.code == "usage_recording_failed":
-                raise failure
-
-
-def event_to_response(event):
-    """Convert the local usage allowlist to OpenRouter shape (no content)."""
-    return {"model": event.get("response_model"), "usage": {
-        "prompt_tokens": event.get("input_tokens"), "completion_tokens": event.get("output_tokens"),
-        "total_tokens": event.get("total_tokens"), "cost": event.get("provider_cost_usd"),
-        "prompt_tokens_details": {"cached_tokens": event.get("cached_input_tokens")},
-        "completion_tokens_details": {"reasoning_tokens": event.get("reasoning_tokens")},
-    }}
