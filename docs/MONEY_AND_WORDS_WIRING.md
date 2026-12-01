@@ -2,8 +2,7 @@
 
 2026-11-30. Parts 1 to 7 are the plain version. Parts 8 and 9 are the question Codex was given and its whole answer, unedited.
 
-**First:** the memory-loss fix (PR 87) is merged but **not on the server**. At the last read-only check the server ran PR 86
-(`50fce3a`). Installing it is the owner's call.
+**First:** the memory-loss fix (PR 87) went onto the server on 2026-12-01 as `6fda82f64264`. The first real wake on it was not yet checked.
 
 ## 1. What the owner asked for
 
@@ -73,7 +72,7 @@ has its own adding-up helper. An earlier helper counted about seven; that count 
 | What | Codex says | Problem | How sure |
 |---|---|---|---|
 | A move bought twice | **Critical** | If the server stops after a move finishes but before the wake is written down, the next tick buys another move | Shown in a test: one move became two |
-| Memory left behind | **Critical** | Fixed by PR 87, not installed. The earlier session counted about 321 entries left behind (Nov 24 to 29) and about 870 carried. Not recounted | Seen |
+| Memory left behind | **Critical** | Fixed by PR 87, installed 2026-12-01. The earlier session counted about 321 entries left behind (Nov 24 to 29) and about 870 carried. Not recounted | Seen |
 | Looking changes things | Make match | Opening Heartbeat can set up its records. Reading Settings can finish a half-done key save | Read |
 
 ## 6. Started: branch `align/money-and-words` (this PC only, not pushed)
