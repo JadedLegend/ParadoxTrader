@@ -35,7 +35,7 @@ function nowLine(view: HeartbeatView) {
 }
 
 const OUTCOME: Record<string, string> = {
-  woke: 'Woke', missed: 'Missed', blocked: 'Blocked', over_budget: 'Budget spent',
+  woke: 'Woke', started: 'Awake now', missed: 'Missed', blocked: 'Blocked', over_budget: 'Budget spent',
   not_started: 'Did not start', day_stopped: 'Day stopped',
 }
 
@@ -43,7 +43,7 @@ function outcome(wake: HeartbeatWake) {
   if (wake.outcome === 'woke' && wake.wake_status && wake.wake_status !== 'completed') {
     return { tone: 'fail', text: wake.wake_status === 'uncertain' ? 'Unsure' : 'Failed' }
   }
-  return { tone: wake.outcome === 'woke' ? 'ok' : 'warn', text: OUTCOME[wake.outcome] ?? wake.outcome }
+  return { tone: wake.outcome === 'woke' || wake.outcome === 'started' ? 'ok' : 'warn', text: OUTCOME[wake.outcome] ?? wake.outcome }
 }
 
 function callsText(calls: HeartbeatCalls | null | undefined) {
