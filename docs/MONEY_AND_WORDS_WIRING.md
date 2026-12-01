@@ -43,7 +43,7 @@ How sure we are, used below: **Seen** = seen on the server by the earlier sessio
 |---|---|---|---|
 | Daily budget, and what an agent is told is left | Make match | After the budget is lowered, an agent could be told more was left than it could spend | Shown. **Fixed here** |
 | Prices and setting money aside before a request | Keep | None. The pattern Codex would keep | Read (the set-aside only) |
-| A charge and its receipt | Make match, **critical** | Written in two books, one after the other. A stop between them leaves "charged" in one and "not sure" in the other, and the full hold is kept | The two books disagreeing: shown in a test. The hold: read (the test model was free). On the server all 3,257 charges matched (Seen) |
+| A charge and its receipt | Make match, **critical**. **Now one book** | Written in two books, one after the other. A stop between them leaves "charged" in one and "not sure" in the other, and the full hold is kept | The two books disagreeing: shown in a test. The hold: read (the test model was free). On the server all 3,257 charges matched (Seen) |
 | Totals and how dollars look | Make match | Heartbeat had its own dollar formatter. Costs reads at most 50 requests per agent | Read. **Formatter fixed here** |
 | "Reported" and "Estimated" subtotals on Costs | Make match | The page asks, the live summary never sends them | Read |
 | OpenRouter key allowance | Keep | None | Not checked |
@@ -84,6 +84,8 @@ has its own adding-up helper. An earlier helper counted about seven; that count 
 3. Notes up to 1,000 characters come back whole.
 4. Looking at the notebook never changes it (same way as the next line).
 5. Heartbeat shows dollars with the shared formatter.
+6. One money book. The request record is kept: the budget and the pages already read it. The second copy is no longer written;
+   old files are left alone. What is dropped: the HTTP status number, and a safety test for the file that is no longer written.
 
 Four checks fail on the old code for the right reason: lookback, budget room, the 900-character note, and the notebook.
 The one-rule change and the Heartbeat formatter have no new test.
@@ -95,7 +97,7 @@ No file is in two sections. Each side reviews the other's work. One section is o
 | # | Section | Who | Files |
 |---|---|---|---|
 | 1 | A stop can't buy a move twice; opening Heartbeat changes nothing | Codex | `heartbeat.py`, `heartbeat_view.py` |
-| 2 | The two money books agree after a stop; send the two subtotals | Claude | `provider.py`, `store.py`, `core/usage/` |
+| 2 | Send the two subtotals (the one money book is done) | Claude | `store.py` |
 | 3 | Settings can be read without changing anything | Codex | `owner_settings.py` |
 | 4 | One way to save a note; witness words reach the agent that asks | Claude | `controller.py`, `continuity.py`, `core/memory/compost.py` |
 | 5 | Money on screen; call links | Codex | `Costs.tsx`, `Rehearsal.tsx`, `rehearsal/contracts.ts`, `rehearsal/client.ts`, `rehearsal/format.ts` |
@@ -104,16 +106,19 @@ No file is in two sections. Each side reviews the other's work. One section is o
 
 Order: 1 and 2 first (money can be lost), then 3 and 4, then the rest. Section 2 comes before 5, because 5 shows what 2 sends.
 
-Questions only the owner can answer:
+Answered by the owner on 2026-11-30:
 
-- **The second money book.** Codex says make the two agree. Claude found that no live page reads the second one, so scrapping it
-  is possible. Which?
-- **Private messages.** Codex read the forum spec as: the owner sees counts only. Still right?
-- **The 321 or so left-behind entries.** Bring them back, or leave them where they are?
+- **Money book:** "id prefer to pick one which works better and is more stable, or make an even more high quality one". Done: one.
+- **Private messages:** "private messages are between the agents, and the witness watches, and if anything noteworthy is exchanged
+  he summarizes".
+- **Left-behind entries:** "24-29 is fine if its a big task. if not than go ahead and recover." It is a big task, so they are left
+  where they are. Read on the server that evening: 331 notes, 10 of them from Nov 30. 327 have a number that a different live
+  note already uses. Pages are also built from each run's list of notes, so a copied-in note would not show by itself.
+- **This phase:** "this is the simplify, fix, and trim section."
 
 ## 7a. The two tests behind "shown", not yet in the project's tests
 
-Run on Linux with the fixes in part 6 applied. They print what happened; they are not pass/fail tests yet.
+Run on Linux before the one-book change; the second test no longer applies after it. They print what happened; they are not pass/fail tests yet.
 
 ```python
 import sqlite3, unittest
