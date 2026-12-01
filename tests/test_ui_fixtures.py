@@ -1,17 +1,14 @@
-"""UI examples come from public personas and current menu logic, not provider state."""
+"""Fixed preview examples (the old wake menu that made them is archived), not provider state."""
 import json
 from pathlib import Path
 import unittest
 
-from scripts.build_ui_fixtures import build_fixture, OUTPUT
+OUTPUT = Path(__file__).resolve().parents[1] / 'frontend/src/preview/fixtures.json'
 
 
 class UIFixtureTests(unittest.TestCase):
     def setUp(self):
         self.fixture = json.loads(OUTPUT.read_text(encoding='utf-8'))
-
-    def test_checked_in_fixture_matches_offline_generation(self):
-        self.assertEqual(self.fixture, build_fixture())
 
     def test_all_seven_agents_have_unique_complete_scenarios(self):
         agents = self.fixture['agents']

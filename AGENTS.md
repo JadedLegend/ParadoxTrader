@@ -26,13 +26,13 @@ Then read only the skill and the spec your task touches.
 
 The most common mistake is editing the wrong one.
 
-| | **Live path (runs on the server)** | **Legacy (kept, not running)** |
+| | **Live path (runs on the server)** | **Archived (`archive/legacy-runtime/`) or kept for later** |
 |---|---|---|
-| Entry | `scripts/heartbeat.py tick` (systemd timer, every minute) | `main.py`, `api/app.py` |
-| Wake logic | `core/runtime/rehearsal/heartbeat.py`, `controller.py`, `store.py` | `core/runtime/agent_loop.py`, `core/hrv/` |
-| Dashboard | `deploy/private_dashboard.py` + `api/rehearsal.py` + `frontend/` | `api/app.py` routes (the server gateway does not serve them; those pages 404 there) |
-| Market | `core/market/` (read-only GETs on data endpoints) | `core/trading/alpaca.py` (**can place orders**; nothing live imports it) |
-| Trading | none | `core/trading/council.py`, `lineage/`, `mock_broker.py` (groundwork for the paper loop) |
+| Entry | `scripts/heartbeat.py tick` (systemd timer, every minute) | archived: `main.py`, `api/app.py` |
+| Wake logic | `core/runtime/rehearsal/heartbeat.py`, `controller.py`, `store.py` | archived: `agent_loop.py`, `scheduler.py`; unused: `core/hrv/` |
+| Dashboard | `deploy/private_dashboard.py` + `api/rehearsal.py` + `frontend/` | archived: `api/app.py` routes (pages that used them 404 on the server) |
+| Market | `core/market/` (read-only GETs on data endpoints) | archived: `alpaca.py` (**could place orders**); unused: `data/feeds/` |
+| Trading | none | archived: `council.py`; kept: `lineage/`, `mock_broker.py`, `lifecycle.py` (groundwork for the paper loop) |
 
 New work goes on the live path unless a spec says otherwise. The name `rehearsal` is historical: the "day run" that the heartbeat uses is a kind of rehearsal run in the store.
 
@@ -68,7 +68,6 @@ New work goes on the live path unless a spec says otherwise. The name `rehearsal
 | `cd frontend && npm run dev` | nothing | Fixture preview with sample data and no backend. See `paradox-trader-dashboard-preview`. |
 | `python scripts/build_<name>_fixture.py --check` | nothing (with `--check`) | Without `--check` it rewrites the checked-in sample data. Run it after changing that output on purpose. |
 | `python scripts/heartbeat.py --root R --config C status` | its ledger under `R` (created if missing) | `tick` starts real wakes and spends model credit. Use it only with an offline config, or on the server when asked. |
-| `python main.py …` / `uvicorn api.app:app` | legacy databases | Don't. The legacy app refuses to serve unless `PARADOX_ALLOW_LEGACY_APP=1`. |
 | `deploy/build_release.sh`, `deploy/install_host.sh` | **the live server** | Only when the creator asks. Follow `paradox-trader-server-release`. |
 
 **Skills.** Claude Code loads these automatically. Other agents: when your task matches the "use when" below, open that `SKILL.md` and follow it. Each has backing evidence in `references/`.
