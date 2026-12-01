@@ -71,7 +71,7 @@ has its own adding-up helper. An earlier helper counted about seven; that count 
 
 | What | Codex says | Problem | How sure |
 |---|---|---|---|
-| A move bought twice | **Critical** | If the server stops after a move finishes but before the wake is written down, the next tick buys another move | Shown in a test: one move became two |
+| A move bought twice | **Critical**. **Fixed, not installed** | If the server stops after a move finishes but before the wake is written down, the next tick buys another move | Shown in a test: one move became two |
 | Memory left behind | **Critical** | Fixed by PR 87, installed 2026-12-01. The earlier session counted about 321 entries left behind (Nov 24 to 29) and about 870 carried. Not recounted | Seen |
 | Looking changes things | Make match | Opening Heartbeat can set up its records. Reading Settings can finish a half-done key save | Read |
 
@@ -95,7 +95,7 @@ No file is in two sections. Each side reviews the other's work. One section is o
 
 | # | Section | Who | Files |
 |---|---|---|---|
-| 1 | A stop can't buy a move twice; opening Heartbeat changes nothing | Codex | `heartbeat.py`, `heartbeat_view.py` |
+| 1 | Opening Heartbeat changes nothing (a stop buying a move twice is fixed) | Codex | `heartbeat.py`, `heartbeat_view.py` |
 | 2 | Send the two subtotals (the one money book is done) | Claude | `store.py` |
 | 3 | Settings can be read without changing anything | Codex | `owner_settings.py` |
 | 4 | One way to save a note; witness words reach the agent that asks | Claude | `controller.py`, `continuity.py`, `core/memory/compost.py` |
