@@ -40,6 +40,7 @@ const OUTCOME: Record<string, string> = {
 }
 
 function outcome(wake: HeartbeatWake) {
+  if (wake.outcome === 'woke' && wake.wake_status === 'pending') return { tone: 'warn', text: 'Waiting' }  // Interrupted; finished at the next wake.
   if (wake.outcome === 'woke' && wake.wake_status && wake.wake_status !== 'completed') {
     return { tone: 'fail', text: wake.wake_status === 'uncertain' ? 'Unsure' : 'Failed' }
   }
@@ -87,7 +88,7 @@ export default function Heartbeat() {
   const counts = today?.slot_outcomes ?? {}
   const wakes = view.wakes ?? []
   const woke = wakes.filter(w => w.outcome === 'woke')
-  const failed = woke.filter(w => w.wake_status && w.wake_status !== 'completed').length
+  const failed = woke.filter(w => w.wake_status && !['completed', 'pending'].includes(w.wake_status)).length
   const problems = view.problems ?? []
 
   return (
