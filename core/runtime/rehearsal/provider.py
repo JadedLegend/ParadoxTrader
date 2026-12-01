@@ -10,6 +10,7 @@ OpenRouterTransport(explicit_key, http_post=offline_post). The latter is marked
 is_live=False when HTTP is injected; real execution requires an explicit live
 transport. generate requires the shared store, controller token and stable wake.
 """
+from datetime import datetime
 from decimal import Decimal, localcontext
 import json
 import math
