@@ -44,7 +44,6 @@ Frontend interaction tests run in an isolated DOM with network calls blocked. Th
 
 ```sh
 python3 -B -m unittest discover -s tests -v
-python3 -B scripts/build_ui_fixtures.py --check
 python3 -B scripts/import_library.py --check
 python3 -B scripts/build_lineage_fixture.py --check
 python3 -B scripts/build_rehearsal_fixture.py --check

@@ -27,6 +27,9 @@ Its limits are enforced here and in the store, never in a prompt:
 - **One wake at a time per agent.** An agent whose previous wake is
   unfinished or uncertain is recorded as blocked for that slot; others go on.
 - **One tick at a time.** An exclusive lock; an overlapping tick reports busy.
+- **An interrupted wake is never bought again.** Its slot is written down before
+  it starts. The next tick first settles what a killed one left: nothing is
+  resent, and the day goes on, or hands its home to the next segment.
 
 Every decision goes to ``heartbeat.sqlite3`` (one row per agent slot), and
 ``status`` always says why nothing is happening.
@@ -240,6 +243,41 @@ class Heartbeat:
                       self.now().isoformat()))
         conn.commit()
 
+    def _finish_slot(self, conn, slot, outcome, *, note=None):
+        """Settle a slot that was recorded as started."""
+        conn.execute("UPDATE wake_slots SET outcome=?,wake_id=NULL,note=? WHERE slot_key=?",
+                     (outcome, note, self._key(slot)))
+        conn.commit()
+
+    def _next_job(self, run_id, owner):
+        """The wake this owner's next turn would run: one left waiting, or a new one."""
+        jobs = [job for job in self.store.list_jobs(run_id) if job["agent_id"] == owner]
+        waiting = next((job["wake_id"] for job in jobs if job["status"] == "pending"), None)
+        return waiting or f"{owner}-r{max((job['round'] for job in jobs), default=0) + 1}"
+
+    def _settle_interrupted(self, conn):
+        """Settle what a killed tick left behind, before anything else is decided.
+
+        Called under the tick lock, so a day still held here has no live owner.
+        ``store.recover`` resends nothing: a request that was sent and never
+        answered stays uncertain, with its whole set-aside counted.
+        """
+        try:
+            import fcntl  # noqa: F401  Without the lock, a held day may be live.
+        except ImportError:
+            return
+        day = conn.execute("SELECT run_id FROM days ORDER BY opened_at DESC LIMIT 1").fetchone()
+        if day is not None and self.store.get_run(day["run_id"])["status"] == "running":
+            self.store.recover(day["run_id"])
+        for row in conn.execute("SELECT slot_key,run_id,wake_id FROM wake_slots WHERE outcome='started'").fetchall():
+            job = next((job for job in self.store.list_jobs(row["run_id"]) if job["wake_id"] == row["wake_id"]), None)
+            if job is None:  # It never began: the slot is due again while its grace lasts.
+                conn.execute("DELETE FROM wake_slots WHERE slot_key=?", (row["slot_key"],))
+            else:
+                conn.execute("UPDATE wake_slots SET outcome='woke',wake_status=?,note=?,finished_at=? WHERE slot_key=?",
+                             (job["status"], "interrupted", self.now().isoformat(), row["slot_key"]))
+        conn.commit()
+
     @staticmethod
     def _key(slot):
         moment, owner, _ = slot
@@ -417,6 +455,7 @@ class Heartbeat:
         today = local.date().isoformat()
         grace = timedelta(minutes=self.schedule.grace_minutes)
         with self._ledger() as conn:
+            self._settle_interrupted(conn)
             self._close_earlier_days(conn, today)
             fresh = []
             missed = 0
@@ -463,13 +502,15 @@ class Heartbeat:
                                  note=f"{remaining} USD left of today's budget")
                     continue
                 self._set_ceiling(conn, today, run_id)
+                # Written before anything is sent, so a killed tick cannot buy this wake twice.
+                self._record(conn, slot, "started", run_id=run_id, wake_id=self._next_job(run_id, owner))
                 try:
                     job = self._wake(conn, today, run_id, slot)
                 except RehearsalConflict as error:
-                    self._record(conn, slot, "blocked", run_id=run_id, note=str(error))
+                    self._finish_slot(conn, slot, "blocked", note=str(error))
                     continue
                 except RehearsalError as error:
-                    self._record(conn, slot, "not_started", run_id=run_id, note=str(error))
+                    self._finish_slot(conn, slot, "not_started", note=str(error))
                     continue
                 started.append({"agent_id": owner, "wake_id": job["wake_id"], "status": job["status"]})
         return {"outcome": "woke" if started else "nothing_started", "run_id": run_id,
@@ -488,8 +529,9 @@ class Heartbeat:
 
         Each turn is its own stored step (same reservation, recovery and witness
         rules), and later turns see earlier ones through today's continuity.
-        The slot is recorded as woken as soon as the first turn returns, and
-        updated after every later turn, so a restart mid-wake finds the slot
+        The slot is already recorded as started. It becomes woken as soon as the
+        first turn returns, and is updated after every later turn, so a restart
+        mid-wake finds the slot
         done and never reruns finished turns or exceeds the wake's choices.
         The wake ends early when the agent rests, a turn does not complete, a
         pause arrives, or the budget runs low. Returns the last turn's job.
@@ -498,8 +540,6 @@ class Heartbeat:
         total = self.schedule.choices_per_wake
         job = self.run_wake(run_id, owner, step=(1, total)) if total > 1 else self.run_wake(run_id, owner)
         actions = [job.get("action") or job.get("status") or "unknown"]
-        self._record(conn, slot, "woke", run_id=run_id, wake_id=job["wake_id"],
-                     note=self._slot_note(owner, job, actions))
         self._progress(conn, slot, job, actions)
         for step in range(2, total + 1):
             if (job.get("status") != "completed" or job.get("action") in (None, "rest") or self.paused()
@@ -516,7 +556,7 @@ class Heartbeat:
         return job
 
     def _progress(self, conn, slot, job, actions):
-        conn.execute("UPDATE wake_slots SET wake_id=?,wake_status=?,note=?,finished_at=? WHERE slot_key=?",
+        conn.execute("UPDATE wake_slots SET outcome='woke',wake_id=?,wake_status=?,note=?,finished_at=? WHERE slot_key=?",
                      (job["wake_id"], job["status"], self._slot_note(slot[1], job, actions),
                       self.now().isoformat(), self._key(slot)))
         conn.commit()

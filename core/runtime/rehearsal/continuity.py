@@ -13,6 +13,7 @@ from .store import OWNERS, RehearsalError
 MAX_REFS = 8  # Raised from 4 / 4,000 / 800 with the 48 KB day page (owner, NOTEBOOK.md).
 MAX_CHARS = 8000
 MAX_EXCERPT_CHARS = 1000
+_READ_CHARS = MAX_EXCERPT_CHARS + 1  # One past the limit, so a cut is always seen and marked.
 
 
 def _read(store, run_id, relative, query, values):
@@ -39,7 +40,7 @@ def _excerpt(store, run_id, owner, ref):
         # SQLite too: a corrupt oversized source never enters Python in full.
         table = "journal" if kind == "journal" else "episodes"
         row = _read(store, run_id, f"memory/{owner}.sqlite3",
-                    f"SELECT substr(content,1,801) AS content,length(content) AS original_chars "
+                    f"SELECT substr(content,1,{_READ_CHARS}) AS content,length(content) AS original_chars "
                     f"FROM {table} WHERE id=? LIMIT 1", (ident,))
         if row is None or not isinstance(row["content"], str):
             return None, False
@@ -51,7 +52,7 @@ def _excerpt(store, run_id, owner, ref):
                 "body_truncated": truncated}, truncated
     if kind == "inquiry":
         row = _read(store, run_id, "trade_queue.sqlite3",
-                    "SELECT inquiry_id,substr(title,1,801) AS title,length(title) AS original_chars,state "
+                    f"SELECT inquiry_id,substr(title,1,{_READ_CHARS}) AS title,length(title) AS original_chars,state "
                     "FROM lineage_inquiries WHERE inquiry_id=? AND agent_id=? LIMIT 1", (ident, owner))
         if row is None or not isinstance(row["title"], str):
             return None, False
@@ -60,7 +61,7 @@ def _excerpt(store, run_id, owner, ref):
         result = {"inquiry_id": row["inquiry_id"], "title": title, "state": row["state"],
                   "title_source": "agent", "title_truncated": truncated}
         latest = _read(store, run_id, "trade_queue.sqlite3",
-                       "SELECT entry_id,kind,source,substr(content,1,801) AS content,length(content) AS original_chars "
+                       f"SELECT entry_id,kind,source,substr(content,1,{_READ_CHARS}) AS content,length(content) AS original_chars "
                        "FROM lineage_entries WHERE inquiry_id=? AND agent_id=? "
                        "ORDER BY created_at DESC,entry_id DESC LIMIT 1", (ident, owner))
         result["latest_entry"] = None

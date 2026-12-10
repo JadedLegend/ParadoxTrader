@@ -33,7 +33,7 @@ class QueueTests(unittest.TestCase):
         proposal = store.create_proposal(inquiry, "alchemist", structure(), operation_key="proposal")
         return store, inquiry, proposal, store.get_proposal(proposal, "alchemist")["queue_id"]
 
-    def test_root_path_unchanged_and_alpaca_reexports(self):
+    def test_root_path_unchanged_and_queue_imports_stay_small(self):
         root = Path(__file__).resolve().parents[1]
         # QUEUE_DB follows DATA_DIR like every other store; with DATA_DIR unset
         # that is still <repo>/data, so existing local queues are not moved.
@@ -43,8 +43,6 @@ class QueueTests(unittest.TestCase):
             self.assertEqual(_queue_dir(), root / "data")
         with patch.dict(os.environ, {"DATA_DIR": "/srv/paradox"}):
             self.assertEqual(_queue_dir(), Path("/srv/paradox"))
-        source = (root / "core/trading/alpaca.py").read_text()
-        self.assertIn("from core.trading.queue import QUEUE_DB, QUEUE_SCHEMA, TradeQueue", source)
         queue_source = (root / "core/trading/queue.py").read_text()
         self.assertNotIn("import requests", queue_source)
         self.assertNotIn("import core.data_dir", queue_source)  # it creates directories at import

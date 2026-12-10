@@ -10,7 +10,7 @@ The controller reuses the existing seven owner identities, compact `build_system
 
 Run-local lineage uses the same existing queue-backed schema rather than a second approval/order system. Inquiry choices can start, extend, pause, abandon, revisit, review or leave a question alone through the existing strict parser. No proposal or order is generated as a side effect of participating.
 
-One run contains a private control database, isolated owner memories, queue-backed inquiry records, usage ledger and a copied source corpus. Original soul/living files and whole working prompts are frozen and hash-checked at preparation. Updating source traits or orientation later does not rewrite the prepared run's prompts. The pure identity function is compiled without executing the legacy model module's tracing/environment setup.
+One run contains a private control database, isolated owner memories, queue-backed inquiry records and a copied source corpus. Original soul/living files and whole working prompts are frozen and hash-checked at preparation. Updating source traits or orientation later does not rewrite the prepared run's prompts. The pure identity function is compiled without executing the legacy model module's tracing/environment setup.
 
 ## Participation and visibility
 

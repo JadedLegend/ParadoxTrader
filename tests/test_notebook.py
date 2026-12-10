@@ -42,6 +42,15 @@ class NotebookStoreTests(Blocked):
         self.assertEqual([line["content"] for line in kept], ["Watch GLD after rate news."])
         self.assertEqual((refused, self.book.page("siren")), ([], ([], [])))
 
+    def test_reading_never_changes_the_file(self):
+        self.book.path.touch()  # An empty file: reading must not set it up.
+        self.assertEqual((self.book.page("tempest"), self.book.sizes()), (([], []), {}))
+        self.assertEqual(self.book.path.read_bytes(), b"")
+        self.add("tempest-r1", "Watch GLD.")
+        before = self.book.path.read_bytes()
+        self.assertEqual([line["content"] for line in self.book.page("tempest")[0]], ["Watch GLD."])
+        self.assertEqual(self.book.path.read_bytes(), before)
+
     def test_nothing_fades_a_line_that_does_not_fit_is_refused_and_quoted_back(self):
         for n in range(20):
             self.assertEqual(self.add(f"tempest-r{n + 1}", chr(65 + n) * 299), "kept")  # 20 x 299 + 19 breaks = 5999.

@@ -12,8 +12,6 @@ from core.runtime.rehearsal.provider import (
     validate_manifest,
 )
 from core.runtime.rehearsal.store import RehearsalStore, RehearsalBudgetExceeded, RehearsalStopped
-from core.usage.pricing import PricingTable
-from core.usage.store import UsageStore
 
 
 def manifest(mode="offline", **limits):
@@ -85,10 +83,10 @@ class ProviderTests(unittest.TestCase):
         self.assertIsNone(event["cost_usd"])
         self.assertGreater(Decimal(event["reserved_usd"]), 0)
         self.assertGreater(event["input_bytes"], len("bounded private prompt".encode()))
-        ledger = UsageStore(self.store.run_path(self.run_id) / "usage.sqlite3", PricingTable()).list_events()["events"][0]
-        self.assertEqual(ledger["cost_status"], "unknown")
-        self.assertNotIn("private prompt", str(event) + str(ledger))
-        self.assertNotIn("explicit-fake-key", str(event) + str(ledger))
+        self.assertNotIn("private prompt", str(event))
+        self.assertNotIn("explicit-fake-key", str(event))
+        # One record of each charge: no second book beside it.
+        self.assertFalse((self.store.run_path(self.run_id) / "usage.sqlite3").exists())
 
     def test_reservation_exists_before_http(self):
         def http(_url, **kwargs):

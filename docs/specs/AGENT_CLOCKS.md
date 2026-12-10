@@ -29,7 +29,7 @@ Design for review, 17 November 2026. Builds on the merged continuing home (#26, 
 | Stagger | agent *i* is offset by *i*/7 of the interval |
 | Tick | every 60 seconds (systemd, `Persistent=false`) |
 
-- **Slots are computed** from the saved schedule and today's date, each with a stable ID. A restart recomputes the same slots and never duplicates one.
+- **Slots are computed** from the saved schedule and today's date, each with a stable ID. A restart recomputes the same slots and never duplicates one: a slot is written down as started before anything is sent, and the next tick settles what a killed one left.
 - **Each tick** starts the wakes that are due, in time order, one at a time, at most three per tick. A wake past its grace window is recorded as missed and never caught up.
 - **Pause lives in the database** as the source of truth. `stop` also stops a wake that is being prepared or running. These carry over from #28.
 - **Clock-only mode.** The clock computes and records slots but dispatches nothing. It is the first droplet install (Manus's plan, stages 3–4), so the clock can be watched keeping time before anything is spent.

@@ -157,7 +157,7 @@ The witness is a humble factual writer, not an eighth decision-maker, therapist,
 
 **Restricted Sessions path:** `scripts/rehearsal.py`, `core/runtime/rehearsal/`, and `api/rehearsal.py`. The API factory is named `create_app`; alias it to `create_read_app` if useful. It is authenticated, GET-only, and idle at startup. This is the present nontrading commissioning path.
 
-**Older general runtime:** `main.py`, `core/runtime/agent_loop.py`, `core/runtime/scheduler.py`, and `api/app.py`. It includes account reads, research/trading actions, and legacy scheduling. In particular, **starting `api/app.py` can start its scheduler**. Do not launch it just to show the dashboard or inspect records. The existing `start.sh`/deployment files are not an approved first-arrival recipe.
+**Older general runtime:** archived on 2026-12-01 in `archive/legacy-runtime/`. It is kept, but it is not used, tested or copied to the server.
 
 The general runtime's community gates are independent: `forum_open`, `peer_messages_open`, and `share_peer_positions`, with the original phase restrictions retained. Missing community settings default closed. Setting a phase does not grant every social capability or trading authority. These operational gates do not replace authenticated actor permissions.
 
@@ -174,7 +174,6 @@ core/library/               Bounded local source retrieval
 core/usage/                 Private request usage, provenance, prices and attribution
 core/trading/               Existing queue, lineage, mock broker/lifecycle, older Alpaca adapter
 api/rehearsal.py            Idle protected read-only Sessions/Journals API
-api/app.py                  Broader backend; starts ordinary runtime when operated
 frontend/                   React/Vite dashboard and isolated preview examples
 library/originals/          Byte-preserved creator corpus
 scripts/                    Explicit finite CLI and reproducible offline fixture builders
@@ -206,7 +205,6 @@ Latest merged milestone verification recorded **662 passing Python tests** and *
 # Repository root, in an appropriately installed development environment
 python3 -B -m unittest discover -s tests -v
 python3 -B scripts/import_library.py --check
-python3 -B scripts/build_ui_fixtures.py --check
 python3 -B scripts/build_lineage_fixture.py --check
 python3 -B scripts/build_rehearsal_fixture.py --check
 python3 -B scripts/build_compost_fixture.py --check

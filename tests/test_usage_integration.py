@@ -8,7 +8,7 @@ from core.usage import store as usage_store
 from core.usage.context import usage_scope
 from core.usage.pricing import PricingTable
 from core.usage.store import UsageStore
-from tests.test_agent_loop import OfflineCase
+from tests.offline import OfflineCase
 
 
 class UsageProviderLedgerIntegrationTests(OfflineCase):

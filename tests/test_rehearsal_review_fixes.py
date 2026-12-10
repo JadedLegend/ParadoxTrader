@@ -54,27 +54,6 @@ class ReviewFixTests(unittest.TestCase):
             post.assert_not_called()
             self.assertEqual(store.list_requests(run_id)['events'][0]['outcome'], 'not_sent')
 
-    def test_usage_symlinks_and_sidecars_are_rejected_before_any_http_or_external_write(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            store = RehearsalStore(root / 'runs')
-            run_id = store.prepare(manifest('real'))['run_id']
-            token = store.begin(run_id)
-            job = store.claim_job(run_id, 'tempest-r1', token)
-            external = root / 'external'
-            external.write_bytes(b'original bytes must stay intact')
-            for suffix in ['', '-wal', '-shm', '-journal']:
-                path = store.run_path(run_id) / ('usage.sqlite3' + suffix)
-                path.symlink_to(external)
-                post = mock.Mock(side_effect=AssertionError('No HTTP for an unsafe file'))
-                transport = OpenRouterTransport('explicit-test-key', http_post=post, is_live=True)
-                with self.assertRaises(RehearsalError):
-                    transport.generate(store=store, run_id=run_id, token=token, wake_id=job['wake_id'], agent_id='tempest',
-                                       activity='choice', messages=[{'role': 'user', 'content': 'bounded'}])
-                post.assert_not_called()
-                self.assertEqual(external.read_bytes(), b'original bytes must stay intact')
-                path.unlink()
-
     def test_disappearing_normal_sqlite_sidecar_is_not_a_safety_violation(self):
         with TemporaryDirectory() as tmp:
             store = RehearsalStore(tmp)

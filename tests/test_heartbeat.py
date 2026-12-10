@@ -288,6 +288,76 @@ class HeartbeatTests(unittest.TestCase):
         beat().tick()  # Restart: the slot is done, so no turn runs again.
         self.assertEqual([c for c in calls if c[0] == "tempest"], [("tempest", (1, 2)), ("tempest", (2, 2))])
 
+    def jobs(self, run_id, owner="tempest"):
+        return [(job["wake_id"], job["status"]) for job in self.store.list_jobs(run_id) if job["agent_id"] == owner]
+
+    def beat_with(self, run_wake):
+        return Heartbeat(self.store, Schedule.from_config(CONFIG), prepare_day=self.prepare_day,
+                         run_wake=run_wake, now=lambda: self.clock)
+
+    def test_a_stop_after_a_finished_move_never_buys_it_again(self):
+        def dies_after(run_id, owner):
+            self.run_wake(run_id, owner)
+            raise KeyboardInterrupt  # The server stops before the heartbeat hears back.
+
+        self.clock = at(9, 0)
+        with self.assertRaises(KeyboardInterrupt):
+            self.beat_with(dies_after).tick()
+        run_id = self.store.list_runs()["runs"][0]["run_id"]
+        self.assertEqual(self.jobs(run_id), [("tempest-r1", "completed")])
+        self.clock = at(9, 1)
+        self.heartbeat().tick()
+        self.assertEqual(self.jobs(run_id), [("tempest-r1", "completed")])
+        self.assertIn(("tempest", "09:00", "woke"), self.slots())
+
+    def test_a_stop_before_a_wake_begins_leaves_its_slot_due(self):
+        def dies_first(run_id, owner):
+            raise KeyboardInterrupt
+
+        self.clock = at(9, 0)
+        with self.assertRaises(KeyboardInterrupt):
+            self.beat_with(dies_first).tick()
+        self.clock = at(9, 1)
+        self.assertEqual([w["agent_id"] for w in self.heartbeat().tick()["wakes"]], ["tempest"])
+
+    def test_a_day_killed_after_a_move_goes_on_in_the_same_day(self):
+        self.clock = at(9, 0)
+        with patch.object(self.store, "end", side_effect=KeyboardInterrupt):  # Killed while the day is held.
+            with self.assertRaises(KeyboardInterrupt):
+                self.heartbeat().tick()
+        run_id = self.store.list_runs()["runs"][0]["run_id"]
+        self.assertEqual(self.store.get_run(run_id)["status"], "running")
+        self.clock = at(9, 3)
+        result = self.heartbeat().tick()
+        self.assertEqual(result["run_id"], run_id)  # Not a new stretch without this one's notes.
+        self.assertEqual([w["agent_id"] for w in result["wakes"]], ["siren"])
+        self.assertEqual(self.jobs(run_id), [("tempest-r1", "completed")])
+
+    def test_a_day_killed_waiting_for_an_answer_hands_on_its_home_and_resends_nothing(self):
+        sent = []
+
+        def killed(url, **kwargs):
+            sent.append(url)
+            raise KeyboardInterrupt
+
+        def run_wake(run_id, owner):
+            return RehearsalController(self.store, run_id, transport=OpenRouterTransport(
+                "scripted-offline", http_post=killed)).run_wake(owner)
+
+        self.clock = at(9, 0)
+        with patch.object(self.store, "finish_request", side_effect=KeyboardInterrupt), \
+                patch.object(self.store, "end", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.beat_with(run_wake).tick()
+        first = self.store.list_runs()["runs"][0]["run_id"]
+        self.clock = at(9, 3)
+        second = self.heartbeat().tick()["run_id"]
+        self.assertEqual(self.store.get_run(first)["status"], "uncertain")
+        self.assertEqual(read_home(self.store, second)["previous_run_id"], first)
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(self.store.list_requests(first)["events"][0]["outcome"], "uncertain")
+        self.assertEqual(self.jobs(second), [])  # The interrupted wake is not bought again.
+
     def test_a_key_cleared_mid_wake_ends_the_wake_and_keeps_the_first_turn(self):
         from core.runtime.rehearsal.provider import ProviderError
 

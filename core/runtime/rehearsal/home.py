@@ -32,7 +32,7 @@ CARRIED_FILES = (*(f"memory/{owner}.sqlite3" for owner in OWNERS), "witness.sqli
 # A day segment left uncertain is finished too: the heartbeat closes it and never
 # resumes it. Its unanswered request stays there; what was written is the home's.
 CARRIED_REF_KINDS = ("journal", "episode", "inquiry")
-MAX_LOOKBACK = 3
+MAX_LOOKBACK = 12  # Segments, not days: one day of unanswered requests has made seven.
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
 

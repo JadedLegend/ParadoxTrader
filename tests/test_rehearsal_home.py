@@ -2,6 +2,7 @@
 
 Actual temporary private stores, scripted offline HTTP, structurally blocked network.
 """
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -11,10 +12,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from core.runtime.rehearsal.continuity import owner_continuity
+from core.runtime.rehearsal.continuity import _excerpt, owner_continuity
 from core.runtime.rehearsal.controller import RehearsalController
 from core.runtime.rehearsal.examples import ScriptedHTTP
-from core.runtime.rehearsal.home import continue_home, previous_run_ids, read_home
+from core.runtime.rehearsal.home import _write_link, continue_home, previous_run_ids, read_home
 from core.runtime.rehearsal.provider import OpenRouterTransport
 from core.runtime.rehearsal.store import RehearsalConflict, RehearsalError, RehearsalStore
 from core.runtime.rehearsal.witness import WitnessStore
@@ -150,6 +151,30 @@ class HomeTests(unittest.TestCase):
         self.assertFalse(carries_home({"status": "uncertain"}))  # A rehearsal can still be resumed.
         for status in ("completed", "partial", "stopped"):
             self.assertTrue(carries_home({"status": status}))
+
+    def test_a_day_of_unanswered_requests_does_not_hide_the_notes_before_it(self):
+        first = self.day()
+        self.live(first)  # The last segment that went well.
+        chain = [first]
+        for _ in range(7):  # Nov 25 had this many segments.
+            chain.append(self.day())
+            _write_link(self.store, chain[-1], chain[-2])
+        self.assertEqual(previous_run_ids(self.store, chain[-1]), chain[-2::-1])
+        job = next(j for j in self.store.list_jobs(chain[-1]) if j["agent_id"] == "siren" and j["round"] == 1)
+        target = self.store.safe_run_file(chain[-1], "memory/siren.sqlite3")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(self.store.safe_run_file(first, "memory/siren.sqlite3").read_bytes())
+        self.assertEqual(owner_continuity(self.store, chain[-1], job)["status"], "available")
+
+    def test_a_900_character_note_comes_back_whole(self):
+        run = self.day()
+        self.live(run)
+        row = next(j for j in self.store.list_jobs(run) if j["agent_id"] == "siren" and j["round"] == 1)
+        note = next(ref["id"] for ref in row["record_refs"] if ref["kind"] == "journal")
+        with closing(sqlite3.connect(self.store.safe_run_file(run, "memory/siren.sqlite3"))) as conn, conn:
+            conn.execute("UPDATE journal SET content=? WHERE id=?", ("n" * 900, note))
+        excerpt, cut = _excerpt(self.store, run, "siren", {"kind": "journal", "id": note})
+        self.assertEqual((len(excerpt["body"]), excerpt["body_truncated"], cut), (900, False, False))
 
     def test_must_continue_before_the_run_is_prepared_further(self):
         from core.runtime.rehearsal.controller import snapshot_profiles

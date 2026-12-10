@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from scripts import build_lineage_fixture as builder
-from tests.test_agent_loop import block_network
+from tests.offline import block_network
 
 
 class LineageFixtureTests(unittest.TestCase):
