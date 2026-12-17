@@ -234,6 +234,43 @@ class HeldTests(Blocked):
         self.assertNotIn("contracts", record)
         self.assertIn("unavailable", options_line(record, now=lambda: OPEN))
 
+    def test_held_only_cache_closes_without_fetching_again(self):
+        http, calls = self.held_http()
+        view = OptionsView(self.root, "SPY", lambda: (KEY_ID, SECRET, None), lambda: None,
+                           http_get=http, now=lambda: OPEN, held=lambda: [self.FAR])
+        self.assertEqual(view.read()["status"], "open")
+        view.now = lambda: CLOSED
+        self.assertEqual(view.read()["status"], "closed")
+        self.assertEqual(options_at_decision(view.cached(), CLOSED)["status"], "closed")
+        self.assertEqual(len(calls), 1)
+
+    def test_fresh_held_quote_does_not_make_stale_displayed_strikes_fresh(self):
+        http, _ = self.held_http()
+        view = OptionsView(self.root, "SPY", lambda: (KEY_ID, SECRET, None), lambda: 733.4,
+                           http_get=http, now=lambda: OPEN, held=lambda: [self.FAR])
+        view._write({"symbol": "SPY", "checked_at": OPEN.isoformat(), "status": "closed",
+                     "contracts": [{"symbol": "SPY261120C00733000", "stale": True, "type": "call",
+                                    "expiration": "2026-11-20", "strike": 733, "bid": 2.1, "ask": 2.18}]})
+        record = view.read()
+        self.assertEqual(record["status"], "open")
+        self.assertFalse(record["held"][0]["stale"])
+        self.assertEqual(options_evidence(record)["status"], "closed")
+        self.assertIn("all displayed quotes are stale", options_line(record, now=lambda: OPEN))
+        record["held"][0]["stale"] = "false"
+        view._write(record)
+        self.assertIsNone(view.cached())
+
+    def test_malformed_cache_cannot_supply_decision_quotes(self):
+        view = OptionsView(self.root, "SPY", lambda: None, lambda: None, now=lambda: CLOSED)
+        for broken in ({"contracts": [{"symbol": self.FAR}]}, {"held_reason": 42}):
+            view._write(dict(broken, status="open"))
+            self.assertIsNone(view.cached())
+        for field in ("contracts", "held"):
+            record = {"symbol": "SPY", "status": "open", field: True}
+            view._write(record)
+            self.assertIsNone(view.cached())
+            self.assertEqual(options_at_decision(record, OPEN)["status"], "unavailable")
+
     def test_a_broken_held_list_never_breaks_the_view(self):
         def broken():
             raise OSError("disk")

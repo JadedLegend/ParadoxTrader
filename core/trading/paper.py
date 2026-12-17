@@ -308,12 +308,15 @@ class PaperDesk:
         """The contract's quote from this wake's view, or a refusal code."""
         if not isinstance(options, dict) or options.get("status") != "open":
             return None, "market_closed"
-        rows = [*(options.get("contracts") or []), *(options.get("held") or [])]  # Held: quoted by symbol.
+        near, held = options.get("contracts", []), options.get("held", [])
+        if not isinstance(near, list) or not isinstance(held, list):
+            return None, "not_on_view"
+        rows = near + held
         contract = next((c for c in rows if isinstance(c, dict) and c.get("symbol") == symbol), None)
         if contract is None:
             return None, "not_on_view"
         quoted = _quote_time(contract.get("quote_time"))
-        if quoted is None or not 0 <= (now - quoted).total_seconds() <= STALE_QUOTE_SECONDS:
+        if contract.get("stale", False) is not False or quoted is None or not 0 <= (now - quoted).total_seconds() <= STALE_QUOTE_SECONDS:
             return None, "quote_stale"
         price = _decimal(contract.get(price_key))
         if price is None or price <= 0:
