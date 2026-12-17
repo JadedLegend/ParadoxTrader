@@ -272,6 +272,12 @@ class LineageStore:
         text(notes, "notes", maximum=2000, empty=False)
         with self._connection() as conn:
             proposal = self._proposal(conn, proposal_id, agent_id)
+            # Only a proposal the desk itself wrote, after its checks, can be approved by its rules.
+            desk = conn.execute("SELECT 1 FROM lineage_operations WHERE agent_id=? AND kind='create_proposal' "
+                                "AND result_id=? AND operation_key LIKE 'paper:%:proposal' LIMIT 1",
+                                (agent_id, proposal_id)).fetchone()
+            if desk is None:
+                raise LineageAccessError("only the trading desk's own proposals can be approved by its rules")
             if proposal["review_status"] == "approved":
                 return proposal
             if proposal["review_status"] != "pending":

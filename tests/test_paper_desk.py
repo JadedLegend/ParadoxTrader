@@ -259,6 +259,47 @@ class PaperDeskTests(unittest.TestCase):
         shut = self.desk.close_trade("alchemist", "c3", {"symbol": CALL, "reason": "Out"}, view(status="closed"), now=NOW)
         self.assertEqual(shut["reason"], "no quote, not filled")
 
+    def test_switch_turned_off_after_the_decision_stops_the_order(self):
+        answers = iter([True, False])
+        flipping = PaperDesk(self.store, self.broker, enabled=lambda agent: next(answers, False))
+        result = flipping.open_trade("alchemist", "flip", trade(1), view(), now=NOW)
+        self.assertEqual((result["status"], result["reason_code"]), ("lapsed", "trading_off"))
+        self.assertEqual(self.count("SELECT COUNT(*) FROM mock_venue_orders", venue=True), 0)
+        self.assertEqual(self.cash(), STARTING_CASH)
+
+    def test_an_expired_contract_cannot_be_bought(self):
+        after = datetime(2027, 1, 16, 15, 0, tzinfo=timezone.utc)
+        result = self.desk.open_trade("alchemist", "old", trade(1), view(contract(quoted=after)), now=after)
+        self.assertEqual(result["reason_code"], "expired")
+        self.assertEqual(self.count("SELECT COUNT(*) FROM mock_venue_orders", venue=True), 0)
+
+    def test_rules_approval_is_only_for_the_desks_own_proposals(self):
+        self.open(1)
+        structure = json.loads(self.count("SELECT structure FROM paper_moves LIMIT 1"))
+        inquiry = self.store.create_inquiry("alchemist", "Outside the desk", operation_key="outside-i")
+        outside = self.store.create_proposal(inquiry, "alchemist", structure, operation_key="outside-p")
+        with self.assertRaises(LineageAccessError):
+            self.store.approve_by_rules(outside, "alchemist", RULES_NOTE)
+        self.assertEqual(self.store.get_proposal(outside, "alchemist")["review_status"], "pending")
+
+    def test_venue_positions_leave_out_anything_not_held(self):
+        structure = json.loads(json.dumps({
+            "symbol": PUT, "underlying": "SPY", "expiry": "2027-01-15", "option_type": "put", "strike": "590",
+            "side": "sell", "intent": "close", "qty": 1, "order_type": "limit", "limit_price": "3",
+            "multiplier": 100}))
+        self.broker.submit_order("direct-sell", structure)
+        self.assertEqual(self.broker.positions(), {})
+
+    def test_venue_fills_list_oldest_first_even_at_the_same_moment(self):
+        structure = {"symbol": CALL, "underlying": "SPY", "expiry": "2027-01-15", "option_type": "call",
+                     "strike": "600", "side": "buy", "intent": "open", "qty": 1, "order_type": "limit",
+                     "limit_price": "5.1", "multiplier": 100}
+        with mock.patch("core.trading.broker._timestamp", return_value="2027-01-05T15:00:00.000000Z"):
+            for index in range(20):
+                self.broker.submit_order(f"same-{index:02d}", structure)
+        self.assertEqual([fill["client_order_id"] for fill in self.broker.list_fills()],
+                         [f"same-{index:02d}" for index in range(20)])
+
     def test_close_in_progress_blocks_a_second_close(self):
         self.open(2)
         self.broker.fail_after_accept_once = True

@@ -209,7 +209,10 @@ class PaperDesk:
                     cash -= value + Decimal(move["limit_price"]) * MULTIPLIER * in_flight
                     held[symbol] = held.get(symbol, 0) + filled
                     if filled:
-                        entries[symbol] = move  # The latest trade that bought something: its plan and inquiry.
+                        # The latest trade that bought something: adding to a position replaces the
+                        # exit plan shown, and a close joins that trade's inquiry. Every earlier
+                        # plan stays in paper_moves and in its own inquiry.
+                        entries[symbol] = move
                 else:
                     cash += value
                     held[symbol] = held.get(symbol, 0) - filled
@@ -339,6 +342,8 @@ class PaperDesk:
                       f"{int(strike * 1000):08d}")
             if isinstance(options, dict) and options.get("symbol") not in (None, underlying):
                 return self._refuse("not_on_view", symbol=symbol, reason=reason)
+            if now.astimezone(EASTERN).date() > expiry:
+                return self._refuse("expired", symbol=symbol, reason=reason)
             contract, refusal = self._quoted(options, symbol, now, price_key="ask")
             if refusal:
                 return self._refuse(refusal, symbol=symbol, reason=reason)
@@ -428,8 +433,9 @@ class PaperDesk:
         return dict(result, status=status, order_id=order["order_id"], filled_qty=order["filled_qty"])
 
     def _act(self, agent_id, move, created, now):
-        """A new decision is carried out at once; a repeated one resumes under the retry rules."""
-        return self._carry_out(agent_id, move) if created else self._resume(agent_id, move, now)
+        """Every accepted move, new or repeated, goes out under the same rules: the switch, the
+        quote's age and the expiry are read again just before the order is prepared."""
+        return self._resume(agent_id, move, now)
 
     def _lapse_code(self, agent_id, move_id):
         with self._connection() as conn:

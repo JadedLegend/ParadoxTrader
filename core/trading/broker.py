@@ -92,7 +92,7 @@ class PracticeBroker(MockBroker):
             rows = conn.execute(
                 "SELECT f.fill_id, f.client_order_id, f.qty, f.price, f.created_at, o.structure_json "
                 "FROM mock_venue_fills f JOIN mock_venue_orders o ON o.client_order_id = f.client_order_id "
-                "ORDER BY f.created_at, f.fill_id").fetchall()
+                "ORDER BY f.created_at, f.rowid").fetchall()  # rowid: insertion order breaks ties
         fills = []
         for row in rows:
             structure = json.loads(row["structure_json"])
@@ -106,4 +106,4 @@ class PracticeBroker(MockBroker):
         held = {}
         for fill in self.list_fills():
             held[fill["symbol"]] = held.get(fill["symbol"], 0) + (fill["qty"] if fill["side"] == "buy" else -fill["qty"])
-        return {symbol: qty for symbol, qty in sorted(held.items()) if qty}
+        return {symbol: qty for symbol, qty in sorted(held.items()) if qty > 0}
