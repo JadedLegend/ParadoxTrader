@@ -1,8 +1,9 @@
 # Realignment: give the seven their voices back, let them grow, then the forum
 
 Status: proposed by Claude on 2026-12-17, at the owner's request ("Start the three fixes").
-**Phase 1 is built** in `realign/agent-voices` (draft PR). Phases 2 to 4 wait for the owner's
-answers at the end (question 1 is answered).
+**Phase 1 is built** in `realign/agent-voices` (draft PR). **Phase 2 is built** in
+`realign/revise-notes` (its own draft PR, stacked on phase 1). Phases 3 and 4 wait for the
+owner's answers at the end (questions 1 and 4 are answered).
 
 ## In plain words
 
@@ -20,8 +21,8 @@ the council where the Hunter had the final word was archived on Dec 1.
 Three fixes, in four small phases:
 
 1. **Their own voice back** (phase 1, built). The page opens with the agent's soul file.
-2. **Room to grow** (phase 2). One move lets an agent revise its own living notes, keeping
-   every earlier version.
+2. **Room to grow** (phase 2, built). An agent may revise its own notes with any move, at no
+   extra cost, and every earlier version is kept.
 3. **Periods with a shape** (phase 3). One owner switch starts the next period, and this spec
    says what each period opens.
 4. **Forum before orders, orders with the Hunter** (phase 4). Build the approved forum spec
@@ -77,19 +78,30 @@ Not code: **each agent's own model** is already a Settings choice (`owner_settin
 model per agent). Since Dec 10 all seven run the same free model, which chose rest on 94–95% of
 moves; other models rested on 4–31%. The owner keeps them on free models during development (question 1, answered).
 
-## Phase 2: room to grow (proposed)
+## Phase 2: room to grow (built)
 
-- **One new move, `revise`**, offered on the wake menu. The agent may change its own
-  `current_focus`, `curiosity_questions` and `what_i_have_learned_here`, and add one line to a
-  self-description. It cannot touch the soul file, another agent's notes, or anything that
-  grants a permission.
-- **Every version kept.** Each revise writes a new dated version beside the old ones (append
-  only, like the notebook). The page shows the newest; the owner's Heartbeat page shows the
-  history.
-- **Bounded.** The same length limits the page already applies (500 characters for focus,
-  8 notes of 256), at most one revise per wake, and the text is quoted on the page as the
-  agent's own words, never as instructions.
-- **Private** to the agent and the owner, like the journal.
+The owner's aim (2026-12-17): "give the agents as much free room as possible to develop into
+their own sorts of ways of being while maintaining an eye on the possible end goal of a viable
+financial revenue stream." So revising is not a move that uses up a turn. It rides along with
+any choice, like `next` and `remember`, and costs no request.
+
+- **`"revise": {...}` inside any choice.** It may set any of four parts: `focus` (one line, up
+  to 400 characters), `questions` and `learned` (lists of up to 8 lines of up to 200
+  characters; an empty list clears the part) and `self` (one line, up to 300 characters). One
+  revision holds up to 1,200 characters in all, so it fits in one reply beside the other
+  ride-along lines (the reply limit rose from 1,800 to 3,200 characters for this). Only the
+  parts given change.
+- **Every version kept.** `core/runtime/rehearsal/own_notes.py` writes each revision to
+  `own_notes.sqlite3` in the run, append only (update and delete are refused), once per move
+  (a retried move keeps the first). The file carries to the next day with the rest of the home.
+- **On the page.** The newest value of each part opens every later page, just under "where
+  you left off", quoted as the agent's own words with the wake that set it, and labelled as
+  not instructions or permissions. They replace the matching starting notes in the profile.
+- **Never written:** the soul file, `living.json`, another agent's notes, or anything that
+  grants a permission. The starting notes stay as the owner wrote them.
+- **Private** to the agent and the owner. The store also gives a "last revised" time per agent
+  without the text, for a later owner view. A Heartbeat page for the history is left for a later
+  PR, to keep this one small.
 
 ## Phase 3: periods with a shape (proposed)
 
@@ -114,6 +126,27 @@ moves; other models rested on 4–31%. The owner keeps them on free models durin
   $10,000 account (decided 2026-12-17). That spec is not changed in this PR (question 3).
 - Nothing here touches `core/trading/` or any order code.
 
+### What the forum must not repeat (from `docs/MONEY_AND_WORDS_WIRING.md`, 2026-11-30)
+
+The owner asked for this before the forum is built: "Need all systems that are money to be
+similar. All conversational similar." The review found these, and they decide how phase 4 is
+built:
+
+- **One way to talk, one way to pay.** A post or message travels inside the choice, like
+  `next`, `remember` and `revise`, with no second request, and its cost lands in the one money
+  book (the request record). No separate path for social words, and none for their spend.
+- **Do not reuse the old stores as they are.** `core/forum/store.py` and
+  `core/messaging/store.py` add a second copy when a move is repeated. The new stores live in
+  the run and are keyed by `(run_id, wake_id)`, as the forum spec already says.
+- **Private messages stay private before the switch goes on.** The Sessions page shows the
+  owner everything an agent was sent, so a private message would appear there. The owner's
+  answer: "private messages are between the agents, and the witness watches, and if anything
+  noteworthy is exchanged he summarizes". So message text must be kept out of Sessions (and
+  out of the Heartbeat page, which shows counts only) before `peer_messages_open` is switched
+  on, and the witness gets the summary.
+- **Only what the agent writes is shared.** Legacy forum posts once carried private wake
+  context (fixed in PR #78, 2026-11-26). The new forum posts only the text in the choice.
+
 ## Questions for the owner
 
 1. **Models: answered (owner, 2026-12-17).** Models are picked on OpenRouter, and the agents stay
@@ -122,4 +155,4 @@ moves; other models rested on 4–31%. The owner keeps them on free models durin
    switch, or a date as well?
 3. **Paper accounts.** Are today's seven $10,000 accounts the solo period, with a later switch
    to the Hunter's account alone, or should only the Hunter get an account from the start?
-4. **Order of work.** Phase 2 (revise) next, or the forum first?
+4. **Order of work: answered (owner, 2026-12-17).** Phase 2 (revise) next, then the forum.
