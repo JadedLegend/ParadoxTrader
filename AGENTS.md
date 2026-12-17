@@ -32,7 +32,7 @@ The most common mistake is editing the wrong one.
 | Wake logic | `core/runtime/rehearsal/heartbeat.py`, `controller.py`, `store.py` | archived: `agent_loop.py`, `scheduler.py`; unused: `core/hrv/` |
 | Dashboard | `deploy/private_dashboard.py` + `api/rehearsal.py` + `frontend/` | archived: `api/app.py` routes (pages that used them 404 on the server) |
 | Market | `core/market/` (read-only GETs on data endpoints) | archived: `alpaca.py` (**could place orders**); unused: `data/feeds/` |
-| Trading | none | archived: `council.py`; kept: `lineage/`, `mock_broker.py`, `lifecycle.py`; new: `broker.py`, `paper.py` (the paper desk, phase 1 of `PAPER_TRADING.md`, not wired to agents yet) |
+| Trading | none | archived: `council.py`; kept: `lineage/`, `mock_broker.py`, `lifecycle.py`; new: `broker.py`, `paper.py` (the paper desk, phases 1 and 2a of `PAPER_TRADING.md`, not wired to agents yet) |
 
 New work goes on the live path unless a spec says otherwise. The name `rehearsal` is historical: the "day run" that the heartbeat uses is a kind of rehearsal run in the store.
 

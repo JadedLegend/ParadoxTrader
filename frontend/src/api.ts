@@ -46,6 +46,8 @@ export interface OwnerSettings {
   subreddits?: string[] | null
   options_symbol?: string | null
   data_account?: string | null
+  // Paper trading per agent. Off until the owner turns it on; off stops new trades only.
+  trading?: Record<string, boolean>
   key: { set: boolean; ends_with: string | null }
   secrets?: Record<string, { set: boolean; ends_with: string | null; error?: "secret_unreadable" }>
   history: { changed_at: string; field: string; value: unknown }[]
@@ -56,6 +58,7 @@ export interface SettingsChanges {
   subreddits?: string[]
   options_symbol?: string
   data_account?: string
+  trading?: Record<string, boolean>
 }
 export const getSettings = () => request<OwnerSettings>('GET', '/api/settings')
 export const saveSettings = (changes: SettingsChanges) => request<OwnerSettings>('POST', '/api/settings', changes)

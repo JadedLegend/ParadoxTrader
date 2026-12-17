@@ -3,7 +3,11 @@
 Status: **decided by the owner on 2026-12-17:** a trade goes through by itself after the code checks, on
 paper only, under one owner switch; each agent's paper account starts at $10,000. Spec merged 2026-12-17. **Phase 1 is built:** `core/trading/broker.py` (the doorway and the practice
 broker) and `core/trading/paper.py` (the desk: checks, cash, open, close, expiry), tested offline in
-`tests/test_paper_desk.py`. No agent can reach it yet; phase 2 wires the moves.
+`tests/test_paper_desk.py`. **Phase 2 is split in two** so it does not collide with the witness work in
+PR 95. Part one (built): the switch in Settings, one per agent, off on install; and the options view quotes
+every held contract by its symbol (`OptionsView(held=...)`, `PaperDesk.held_symbols()`). Part two, after
+PR 95: the `trade` and `close` moves on the wake page, positions on the page, and connecting the desk and
+its held list to the wakes. No agent can reach the desk yet.
 
 Builds on [`OPTIONS_CALLS.md`](OPTIONS_CALLS.md), the [evaluation protocol](../research/ParadoxEdgeTrader_Evaluation_Protocol.md),
 and the kept groundwork in `core/trading/` (mock broker, lineage store, paper lifecycle).
@@ -62,8 +66,7 @@ options, a plain-rule comparison) and the `paper-loop.md` brief (extend `Lineage
    days left, its own exit plan), and closed results since its last wake. Kept short so it fits within the
    page limit; phase 2 measures this.
 7. **What the owner sees.** A Trading page with positions, orders, fills and results per agent. It also
-   carries the trading switch, which Settings can set as well. The witness records each trade factually
-   and never quotes the agent's words.
+   carries the trading switch, which Settings can set as well.
 8. **The record.** The evaluation protocol's minimum record (section 4), using the lineage tables that
    already exist (proposals, orders, fills, positions, gross realized P&L). Costs that are only assumed
    are labelled as assumed, and unknown values stay unknown.
@@ -83,7 +86,7 @@ options, a plain-rule comparison) and the `paper-loop.md` brief (extend `Lineage
 1. **Engine, offline.** The broker doorway, the practice broker with quote-based fills, the checks, open
    and close through the lineage store, and expiry settlement. Tests only; no agent can reach it yet.
 2. **The moves.** `trade` and `close` on the wake page, positions and a quote for every held contract on each wake, the trading switch in
-   Settings (off by default), and witness records.
+   Settings (off by default).
 3. **The Trading page** for the owner: positions, orders, results per agent.
 4. **Results back to the agents.** Weekly results per agent next to their calls, and a plain-rule
    comparison (for example "always buy the nearest call"), so any edge is measured honestly.

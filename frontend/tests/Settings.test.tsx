@@ -112,6 +112,19 @@ describe('Settings page', () => {
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ data_account: 'weaver' }))
   })
 
+  it('turns paper trading on per agent, off by default', async () => {
+    vi.mocked(api.saveSettings).mockResolvedValue({ ...EMPTY, trading: { siren: true } })
+    render(<Settings />)
+    const siren = await screen.findByRole('checkbox', { name: 'Siren can open trades' }) as HTMLInputElement
+    expect(siren.checked).toBe(false)
+    expect(screen.getAllByRole('checkbox', { name: /can open trades/ })).toHaveLength(7)
+    fireEvent.click(siren)
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ trading: { siren: true } }))
+    await screen.findByText('Siren can now open trades.')
+    expect((screen.getByRole('checkbox', { name: 'Siren can open trades' }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('checkbox', { name: 'Oracle can open trades' }) as HTMLInputElement).checked).toBe(false)
+  })
+
   it('saves a cleaned subreddit list', async () => {
     vi.mocked(api.saveSettings).mockResolvedValue({ ...EMPTY, subreddits: ['options', 'Economics'] })
     render(<Settings />)

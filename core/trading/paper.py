@@ -222,6 +222,16 @@ class PaperDesk:
                 held[row["symbol"]] = held.get(row["symbol"], 0) - row["qty"]
         return cash, held, closing, entries
 
+    def held_symbols(self):
+        """Every contract any agent holds now, so each wake can quote it whatever its strike."""
+        with self._connection() as conn:
+            _ensure_schema(conn)
+            agents = [row["agent_id"] for row in conn.execute("SELECT DISTINCT agent_id FROM paper_moves")]
+            held = set()
+            for agent in agents:
+                held.update(symbol for symbol, qty in self._ledger(conn, agent)[1].items() if qty > 0)
+        return sorted(held)
+
     def account(self, agent_id):
         """The agent's paper account: cash left, open positions with their exit plans, realized gains."""
         self.store._agent(agent_id)
@@ -289,9 +299,10 @@ class PaperDesk:
     @staticmethod
     def _quoted(options, symbol, now, *, price_key):
         """The contract's quote from this wake's view, or a refusal code."""
-        if not isinstance(options, dict) or options.get("status") != "open" or not isinstance(options.get("contracts"), list):
+        if not isinstance(options, dict) or options.get("status") != "open":
             return None, "market_closed"
-        contract = next((c for c in options["contracts"] if isinstance(c, dict) and c.get("symbol") == symbol), None)
+        rows = [*(options.get("contracts") or []), *(options.get("held") or [])]  # Held: quoted by symbol.
+        contract = next((c for c in rows if isinstance(c, dict) and c.get("symbol") == symbol), None)
         if contract is None:
             return None, "not_on_view"
         quoted = _quote_time(contract.get("quote_time"))
