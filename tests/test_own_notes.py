@@ -164,6 +164,16 @@ class OwnNotesWakeTests(test_left_off.LeftOffWakeTests):
         self.assertNotIn("YOUR OWN NOTES", self.pages["siren"][1])
         self.assertEqual(self.notes_now("siren")["focus"][0], "Hear the quiet names.")  # Still in the record.
 
+    def test_setting_the_notes_down_gives_an_open_skill_its_room_back(self):
+        self.choices["siren"] = ['{"action":"skill","name":"outside-voices","revise":{"focus":"Weigh the loud posts."}}',
+                                 '{"action":"rest"}']
+        self.wake("siren", step=(1, 2))
+        with self._pages_with_notes_do_not_fit():
+            job = self.wake("siren", step=(2, 2))
+        self.assertEqual(job["status"], "completed")
+        self.assertNotIn("YOUR OWN NOTES", self.pages["siren"][1])
+        self.assertIn("Skill you opened earlier in this wake (still at hand): outside-voices", self.pages["siren"][1])
+
     def test_a_full_activity_request_sets_the_notes_down_rather_than_failing(self):
         self.choices["siren"] = ['{"action":"rest","revise":{"focus":"Roam toward the quiet names."}}',
                                  '{"action":"roam"}']

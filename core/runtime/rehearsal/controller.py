@@ -583,13 +583,22 @@ class RehearsalController:
         # against the owner's full notes, so a skill never pushes those out. The
         # offers themselves are never set down.
         full = continuity["chars"] if private["include_continuity"] else 0
-        while private.get("open_skills") and self._input_size(job, self._choice_messages(*candidate(full))) > cap:
-            private["open_skills"] = private["open_skills"][1:]
+        opened = list(private.get("open_skills") or [])
+
+        def set_down_skills():
+            while private.get("open_skills") and self._input_size(job, self._choice_messages(*candidate(full))) > cap:
+                private["open_skills"] = private["open_skills"][1:]
+
+        set_down_skills()
         meta, item = candidate(0)
         if private.get("own_notes") and self._input_size(job, self._choice_messages(meta, item)) > cap:
             # The agent's own notes are set down for this page before the wake is refused.
-            # They stay in the record and open the next page that has room.
+            # They stay in the record and open the next page that has room. Skills set
+            # down while the notes were measured get their room back.
             del private["own_notes"]
+            if opened:
+                private["open_skills"] = opened
+                set_down_skills()
             meta, item = candidate(0)
         if self._input_size(job, self._choice_messages(meta, item)) > cap:
             raise ProviderError("input_bound_exceeded")
