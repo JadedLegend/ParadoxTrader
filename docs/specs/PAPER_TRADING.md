@@ -41,9 +41,10 @@ options, a plain-rule comparison) and the `paper-loop.md` brief (extend `Lineage
    - The contract was on this wake's options view. Its quote has a known time, not in the future, and is
      no older than the options view's stale limit (30 minutes) at the moment of submission. The snapshot
      the agent saw is kept with the order.
-   - Within limits: the cost of one trade, open positions per agent, and total money at risk per
-     account (see below). Cost is limit price × 100 (the contract multiplier) × contracts. Quotes are
-     per share, so leaving out the 100 would understate the money at risk a hundredfold.
+   - Enough paper cash: the cost of the trade is no more than the cash the agent's account has left.
+     Cost is limit price × 100 (the contract multiplier) × contracts. Quotes are per share, so leaving
+     out the 100 would understate the cost a hundredfold. There are no other caps on trade size or
+     count: buying a call or put can lose at most what was paid (owner, 2026-12-17).
    - No duplicate: one move ID gives at most one order. This is the same retry rule as calls.
    - A `trade` move becomes inquiry → proposal → queue row → order. Passing the checks writes the queue
      approval itself, marked "approved by trading rules", so there is still one queue and one record of
@@ -92,6 +93,6 @@ agent's own plan between wakes, forum discussion of trades, and council mode.
 ## Decided and open
 
 - **Account size: decided.** $10,000 of paper money per agent (owner, 2026-12-17).
-- **Limits: open.** Suggestion: at most 5% of the account per trade ($500), 5 open positions, and 25% of
-  the account ($2,500) at risk at once.
+- **Limits: decided.** None beyond the cash in the account. No caps on trade size, open positions or
+  money at risk (owner, 2026-12-17).
 - **The real broker for phase 5: open.** This can wait until phases 1 to 4 run.
