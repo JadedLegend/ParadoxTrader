@@ -126,6 +126,27 @@ any choice, like `next` and `remember`, and costs no request.
   $10,000 account (decided 2026-12-17). That spec is not changed in this PR (question 3).
 - Nothing here touches `core/trading/` or any order code.
 
+### What the forum must not repeat (from `docs/MONEY_AND_WORDS_WIRING.md`, 2026-11-30)
+
+The owner asked for this before the forum is built: "Need all systems that are money to be
+similar. All conversational similar." The review found these, and they decide how phase 4 is
+built:
+
+- **One way to talk, one way to pay.** A post or message travels inside the choice, like
+  `next`, `remember` and `revise`, with no second request, and its cost lands in the one money
+  book (the request record). No separate path for social words, and none for their spend.
+- **Do not reuse the old stores as they are.** `core/forum/store.py` and
+  `core/messaging/store.py` add a second copy when a move is repeated. The new stores live in
+  the run and are keyed by `(run_id, wake_id)`, as the forum spec already says.
+- **Private messages stay private before the switch goes on.** The Sessions page shows the
+  owner everything an agent was sent, so a private message would appear there. The owner's
+  answer: "private messages are between the agents, and the witness watches, and if anything
+  noteworthy is exchanged he summarizes". So message text must be kept out of Sessions (and
+  out of the Heartbeat page, which shows counts only) before `peer_messages_open` is switched
+  on, and the witness gets the summary.
+- **Only what the agent writes is shared.** Legacy forum posts once carried private wake
+  context (fixed in PR #78, 2026-11-26). The new forum posts only the text in the choice.
+
 ## Questions for the owner
 
 1. **Models: answered (owner, 2026-12-17).** Models are picked on OpenRouter, and the agents stay
