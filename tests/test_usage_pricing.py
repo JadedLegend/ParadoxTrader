@@ -141,7 +141,7 @@ class PricingTests(unittest.TestCase):
                 self.assertTrue(decimal_value(value).is_finite())
 
     def test_pricing_source_cannot_store_url_credentials_or_free_text(self):
-        for source in ("https://host/prices", "operator@example.com", "Bearer secret", "sk-123456secret", "key=secret", "source\nsecret", "a" * 161, None):
+        for source in ("https://host/prices", "operator@example.com", "Bearer secret", "sk-123456secret", "key=secret", "source\nsecret", "a" * 161, None):  # gitleaks:allow (fake values this test expects to be rejected)
             with self.subTest(source=source), self.assertRaises(ValueError):
                 PricingTable(synthetic_table(source=source))
 
