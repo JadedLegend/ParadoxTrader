@@ -222,6 +222,23 @@ class PaperDesk:
                 held[row["symbol"]] = held.get(row["symbol"], 0) - row["qty"]
         return cash, held, closing, entries
 
+    def held_symbols(self):
+        """Every contract any agent holds now, so each wake can quote it whatever its strike."""
+        # One pass in SQL over fills and settlements, the same sums _ledger makes per agent.
+        with self._connection() as conn:
+            _ensure_schema(conn)
+            rows = conn.execute(
+                "SELECT agent_id, symbol, SUM(qty) AS qty FROM ("
+                " SELECT m.agent_id, m.symbol, CASE m.kind WHEN 'trade' THEN f.qty ELSE -f.qty END AS qty"
+                " FROM paper_moves m"
+                " JOIN lineage_operations o ON o.agent_id=m.agent_id"
+                "  AND o.operation_key='paper:' || m.move_id || ':proposal'"
+                " JOIN lineage_fills f ON f.proposal_id=o.result_id AND f.agent_id=m.agent_id"
+                " WHERE m.outcome='accepted'"
+                " UNION ALL SELECT agent_id, symbol, -qty FROM paper_settlements"
+                ") GROUP BY agent_id, symbol HAVING SUM(qty) > 0").fetchall()
+        return sorted({row["symbol"] for row in rows})
+
     def account(self, agent_id):
         """The agent's paper account: cash left, open positions with their exit plans, realized gains."""
         self.store._agent(agent_id)
@@ -289,9 +306,10 @@ class PaperDesk:
     @staticmethod
     def _quoted(options, symbol, now, *, price_key):
         """The contract's quote from this wake's view, or a refusal code."""
-        if not isinstance(options, dict) or options.get("status") != "open" or not isinstance(options.get("contracts"), list):
+        if not isinstance(options, dict) or options.get("status") != "open":
             return None, "market_closed"
-        contract = next((c for c in options["contracts"] if isinstance(c, dict) and c.get("symbol") == symbol), None)
+        rows = [*(options.get("contracts") or []), *(options.get("held") or [])]  # Held: quoted by symbol.
+        contract = next((c for c in rows if isinstance(c, dict) and c.get("symbol") == symbol), None)
         if contract is None:
             return None, "not_on_view"
         quoted = _quote_time(contract.get("quote_time"))

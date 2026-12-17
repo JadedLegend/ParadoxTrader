@@ -9,10 +9,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from core.market.options import (SNAPSHOTS_URL, OptionsView, fetch, market_open, options_evidence,
-                                 options_line)
+from core.market.options import (HELD_URL, SNAPSHOTS_URL, OptionsView, fetch, fetch_held, market_open,
+                                 options_at_decision, options_evidence, options_line)
 from core.market.window import fetch as fetch_prices, window_line
-from core.runtime.owner_settings import OwnerSettings, SettingsError
+from core.runtime.owner_settings import AGENTS, OwnerSettings, SettingsError
 
 KEY_ID, SECRET = "PK" + "C" * 18, "s" * 40
 OPEN = datetime(2026, 11, 19, 15, 0, tzinfo=timezone.utc)      # Thursday 10:00 ET.
@@ -158,6 +158,104 @@ class CacheTests(Blocked):
         self.assertEqual((self.root / "options.json").stat().st_mode & 0o077, 0)
 
 
+class HeldTests(Blocked):
+    """Every held contract is quoted by its symbol on each refresh, whatever its strike."""
+    FAR = "SPY261120C00800000"  # Far from the money: never in the near-money set.
+
+    def held_http(self, held_status=200, held_rows=None):
+        calls = []
+
+        def http(url, **kwargs):
+            calls.append((url, kwargs))
+            if url == SNAPSHOTS_URL.format(symbol="SPY"):
+                return Response(200, chain())
+            if url == HELD_URL:
+                rows = held_rows if held_rows is not None else {self.FAR: snapshot(0.05, 0.07)}
+                return Response(held_status, {"snapshots": rows})
+            raise AssertionError("unexpected address " + url)
+        return http, calls
+
+    def test_a_held_far_contract_is_quoted_and_kept_off_the_line(self):
+        http, calls = self.held_http()
+        near = "SPY261120C00733000"
+        view = OptionsView(self.root, "SPY", lambda: (KEY_ID, SECRET, None), lambda: 733.4,
+                           http_get=http, now=lambda: OPEN, held=lambda: [self.FAR, near, "junk"])
+        record = view.read()
+        [far] = record["held"]
+        self.assertEqual((far["symbol"], far["bid"], far["ask"], far["stale"]), (self.FAR, 0.05, 0.07, False))
+        self.assertNotIn(self.FAR, [c["symbol"] for c in record["contracts"]])  # Calls never see it.
+        self.assertEqual(calls[1][1]["params"]["symbols"], self.FAR)  # Near one already quoted; junk dropped.
+        self.assertEqual(sum(1 for c in record["contracts"] if c["symbol"] == near), 1)
+        self.assertNotIn("800", options_line(record, now=lambda: OPEN))
+        self.assertNotIn(self.FAR, [c["symbol"] for c in options_evidence(record)["contracts"]])
+        self.assertEqual(view.cached()["held"], record["held"])
+        later = options_at_decision(record, OPEN + timedelta(hours=1))
+        self.assertTrue(later["held"][0]["stale"])  # Frozen at the decision time like the rest.
+
+    def test_a_contract_bought_since_the_last_read_is_quoted_on_the_next_read(self):
+        for rows, quoted in ((None, [self.FAR]), ({}, [])):
+            with self.subTest(quoted=quoted):
+                (self.root / "options.json").unlink(missing_ok=True)
+                held = []
+                http, calls = self.held_http(held_rows=rows)
+                view = OptionsView(self.root, "SPY", lambda: (KEY_ID, SECRET, None), lambda: 733.4,
+                                   http_get=http, now=lambda: OPEN, held=lambda: list(held))
+                first = view.read()
+                self.assertNotIn("held", first)
+                held.append(self.FAR)  # Bought after that read, inside the same refresh window.
+                second = view.read()
+                self.assertEqual([url for url, _ in calls], [SNAPSHOTS_URL.format(symbol="SPY"), HELD_URL])
+                self.assertEqual(second["checked_at"], first["checked_at"])  # Near-money set kept.
+                self.assertEqual([c["symbol"] for c in second["held"]], quoted)
+                if not quoted:
+                    self.assertEqual(second["held_reason"], "no quote came back for 1 held contract")
+                self.assertEqual(view.cached(), second)
+                view.read()
+                self.assertEqual(len(calls), 2)  # Asked once per refresh, not on every read.
+
+    def test_no_quote_back_is_said_plainly_and_nothing_is_invented(self):
+        for status, rows, reason in ((500, {}, "options data answered 500"),
+                                     (200, {}, "no quote came back for 1 held contract")):
+            with self.subTest(status=status):
+                http, _ = self.held_http(status, rows)
+                (self.root / "options.json").unlink(missing_ok=True)
+                record = OptionsView(self.root, "SPY", lambda: (KEY_ID, SECRET, None), lambda: 733.4,
+                                     http_get=http, now=lambda: OPEN, held=lambda: [self.FAR]).read()
+                self.assertEqual(record["held_reason"], reason)
+                self.assertEqual(record["held"], [])
+                self.assertEqual(record["status"], "open")
+
+    def test_held_quotes_still_come_when_the_near_money_set_cannot(self):
+        http, _ = self.held_http()
+        record = OptionsView(self.root, "SPY", lambda: (KEY_ID, SECRET, None), lambda: None,
+                             http_get=http, now=lambda: OPEN, held=lambda: [self.FAR]).read()
+        self.assertEqual(record["status"], "open")
+        self.assertEqual([c["symbol"] for c in record["held"]], [self.FAR])
+        self.assertNotIn("contracts", record)
+        self.assertIn("unavailable", options_line(record, now=lambda: OPEN))
+
+    def test_a_broken_held_list_never_breaks_the_view(self):
+        def broken():
+            raise OSError("disk")
+        http, calls = self.held_http()
+        record = OptionsView(self.root, "SPY", lambda: (KEY_ID, SECRET, None), lambda: 733.4,
+                             http_get=http, now=lambda: OPEN, held=broken).read()
+        self.assertEqual(record["status"], "open")
+        self.assertEqual(record["held_reason"], "could not read held contracts (OSError)")
+        self.assertEqual(len(calls), 1)
+
+    def test_batches_of_one_hundred(self):
+        symbols = [f"SPY261120C{strike:05d}000" for strike in range(500, 750)]
+        calls = []
+
+        def http(url, **kwargs):
+            calls.append(kwargs["params"]["symbols"].split(","))
+            return Response(200, {"snapshots": {s: snapshot(1, 1.1) for s in calls[-1]}})
+        contracts, reason = fetch_held(symbols, KEY_ID, SECRET, http_get=http, now=lambda: OPEN)
+        self.assertEqual([len(batch) for batch in calls], [100, 100, 50])
+        self.assertEqual((len(contracts), reason), (250, None))
+
+
 class PriceTimeTests(Blocked):
     def test_each_price_keeps_its_own_time_and_a_stale_one_is_marked(self):
         rows = {"SPY": {"latestTrade": {"p": 733, "t": "2026-11-19T14:59:00Z"}, "prevDailyBar": {"c": 730}},
@@ -191,6 +289,24 @@ class SettingsTests(Blocked):
         for bad in ({"data_account": "witness"}, {"options_symbol": "BRK.B"}, {"options_symbol": ""}):
             with self.subTest(bad=bad), self.assertRaises(SettingsError):
                 settings.update(bad)
+
+
+    def test_the_trading_switch_is_off_on_install_and_set_per_agent(self):
+        settings = OwnerSettings(self.root / "settings")
+        self.assertFalse(settings.trading_on("siren"))
+        self.assertEqual(settings.read()["trading"], {agent: False for agent in AGENTS})
+        settings.update({"trading": {"siren": True, "shadow": True}})
+        settings.update({"trading": {"shadow": False}})
+        self.assertEqual((settings.trading_on("siren"), settings.trading_on("shadow"), settings.trading_on("oracle")),
+                         (True, False, False))
+        self.assertTrue(settings.read()["trading"]["siren"])
+        self.assertEqual(settings.read()["history"][0], {"changed_at": settings.read()["history"][0]["changed_at"],
+                                                         "field": "trading.shadow", "value": False})
+        for bad in ({"trading": {}}, {"trading": {"siren": "yes"}}, {"trading": {"siren": 1}},
+                    {"trading": {"nobody": True}}, {"trading": True}):
+            with self.subTest(bad=bad), self.assertRaises(SettingsError):
+                settings.update(bad)
+        self.assertTrue(settings.trading_on("siren"))
 
 
 if __name__ == "__main__":

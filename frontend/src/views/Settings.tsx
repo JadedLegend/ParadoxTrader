@@ -30,6 +30,7 @@ const SECRETS = SECRET_GROUPS.flatMap(group => group.items)
 const FIELD_LABEL: Record<string, string> = {
   daily_budget_usd: 'Daily budget', openrouter_key: 'OpenRouter key', watchlist: 'Market watchlist', subreddits: 'Subreddits', options_symbol: 'Options ticker', data_account: 'Data account',
   ...Object.fromEntries(SECRETS.map(item => [`secret.${item.id}`, item.name])),
+  ...Object.fromEntries(REHEARSAL_AGENTS.map(agent => [`trading.${agent.id}`, `${agent.name}: paper trading`])),
 }
 
 const MARK = { ok: '✓', warn: '!', fail: '✕' } as const
@@ -313,6 +314,23 @@ export default function Settings() {
           Each choice sees one line of it, and an agent that asks a question gets the figures. Options (indicative and delayed, every
           30 minutes in market hours), headlines (hourly), X posts and Reddit's hot posts (every two hours) are shown under it.
           Nothing here can trade or post.</p>
+      </section>
+
+      <section className="card mb-16" aria-labelledby="settings-trading">
+        <h2 className="card-title" id="settings-trading">Paper trading</h2>
+        <p className="settings-help">Each agent has its own $10,000 paper account. Turning an agent off stops its new trades;
+          it can still close what it holds.</p>
+        <div className="settings-switches">
+          {REHEARSAL_AGENTS.map(agent => {
+            const on = settings.trading?.[agent.id] === true
+            return <label key={agent.id} className="settings-switch">
+              <input type="checkbox" checked={on} disabled={saving !== null}
+                onChange={() => void save(`trading.${agent.id}`, { trading: { [agent.id]: !on } },
+                  `${agent.name} ${on ? 'can no longer open new trades' : 'can now open trades'}.`)} />
+              <span>{agent.name} can open trades</span>
+            </label>
+          })}
+        </div>
       </section>
 
       <section className="card mb-16" aria-labelledby="settings-check">

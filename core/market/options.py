@@ -11,6 +11,10 @@ Phase 1 of docs/specs/OPTIONS_VIEW.md.
   the feed, the source and the data account's label, never a key.
 - At most one fetch per ``REFRESH_SECONDS``, only during market hours, shared
   and cached; a failure waits for its next window. Nothing is invented.
+- Every contract an agent holds is quoted too, by its symbol, whatever its strike
+  (docs/specs/PAPER_TRADING.md, phase 2), so a close always has a price to use. They sit
+  under their own ``held`` key, apart from the near-money ``contracts`` that calls,
+  the options line and the evidence read.
 """
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -22,6 +26,8 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 SNAPSHOTS_URL = "https://data.alpaca.markets/v1beta1/options/snapshots/{symbol}"
+HELD_URL = "https://data.alpaca.markets/v1beta1/options/snapshots"  # By contract symbol.
+HELD_BATCH = 100  # Alpaca takes at most 100 symbols per request.
 FEED = "indicative"
 REFRESH_SECONDS = 30 * 60
 TIMEOUT_SECONDS = 10
@@ -161,15 +167,75 @@ def fetch(symbol, price, key_id, secret, account, *, http_get, now, underlying_a
     return {**base, "status": state, "underlying_price": float(price), "contracts": chosen}
 
 
+def fetch_held(symbols, key_id, secret, *, http_get, now):
+    """Quotes for held contracts by symbol. Returns (contracts, reason); never raises for data trouble."""
+    stamp = now().astimezone(timezone.utc)
+    if not (isinstance(key_id, str) and _PAPER_KEY.fullmatch(key_id) and isinstance(secret, str) and secret):
+        return [], "no Alpaca paper key is saved for the data account"
+    contracts, problems = [], []
+    for start in range(0, len(symbols), HELD_BATCH):
+        batch = symbols[start:start + HELD_BATCH]
+        try:
+            response = http_get(HELD_URL, params={"feed": FEED, "symbols": ",".join(batch), "limit": 1000},
+                                headers={"APCA-API-KEY-ID": key_id, "APCA-API-SECRET-KEY": secret},
+                                timeout=TIMEOUT_SECONDS, allow_redirects=False)
+        except Exception as error:
+            problems.append(f"could not reach options data ({type(error).__name__})")
+            continue
+        if getattr(response, "status_code", None) != 200:
+            problems.append(f"options data answered {getattr(response, 'status_code', None)}")
+            continue
+        try:
+            data = response.json()
+        except Exception:
+            data = None
+        rows = data.get("snapshots") if isinstance(data, dict) else None
+        if not isinstance(rows, dict):
+            problems.append("options data sent nothing usable")
+            continue
+        for occ in batch:
+            item = _contract(occ, rows.get(occ))
+            if item is None:
+                continue
+            quoted = _time(item.get("quote_time"))
+            item["stale"] = quoted is None or (stamp - quoted).total_seconds() > STALE_QUOTE_SECONDS
+            contracts.append(item)
+    missing = len(symbols) - len(contracts)
+    if missing and not problems:
+        problems.append(f"no quote came back for {missing} held contract{'s' if missing != 1 else ''}")
+    return contracts, "; ".join(dict.fromkeys(problems)) or None
+
+
+def _asked(record):
+    """Symbols this record already holds a quote for or has asked about."""
+    rows = [*(record.get("contracts") or []), *(record.get("held") or [])]
+    return {item.get("symbol") for item in rows if isinstance(item, dict)} | set(record.get("held_asked") or [])
+
+
+def _with_held(record, extra, reason, stamp, asked=()):
+    """Add the held contracts beside the near-money set, under their own key."""
+    record = dict(record, held=[*(record.get("held") or []), *extra])
+    if asked:
+        record["held_asked"] = sorted({*(record.get("held_asked") or []), *asked})
+    if reason:
+        earlier = record.get("held_reason")
+        record["held_reason"] = reason if not earlier or reason in earlier else f"{earlier}; {reason}"
+    if extra and record.get("status") == "unavailable":
+        fresh = any(not item["stale"] for item in extra)
+        record["status"] = "open" if market_open(stamp) and fresh else "closed"
+    return record
+
+
 class OptionsView:
     """Shared cached options record. ``credentials()`` returns (key_id, secret, label) or None;
     ``price()`` returns a market quote with last and as_of, a numeric price, or None."""
 
-    def __init__(self, cache_dir, symbol, credentials, price, *, http_get=None, now=None):
+    def __init__(self, cache_dir, symbol, credentials, price, *, http_get=None, now=None, held=None):
+        """``held()`` returns the contract symbols agents hold now; each is quoted on every refresh."""
         if not isinstance(symbol, str) or not _SYMBOL.fullmatch(symbol):
             raise ValueError("invalid_options_symbol")
         self.path = Path(cache_dir) / "options.json"
-        self.symbol, self.credentials, self.price = symbol, credentials, price
+        self.symbol, self.credentials, self.price, self.held = symbol, credentials, price, held
         self.http_get = http_get
         self.now = now or (lambda: datetime.now(timezone.utc))
 
@@ -192,12 +258,18 @@ class OptionsView:
                         "reason": "market closed and no options read yet"}
             return dict(record, status="closed") if record.get("contracts") else record
         if checked is not None and 0 <= (moment - checked).total_seconds() < REFRESH_SECONDS:
+            # A contract bought since this record was read is quoted now, not at the next refresh.
+            held, _ = self._held_symbols()
+            new = [symbol for symbol in held if symbol not in _asked(record)]
+            if not new:
+                return record
+            given = self.credentials() or (None, None, None)
+            extra, reason = fetch_held(new, given[0], given[1], http_get=self._http(), now=self.now)
+            record = _with_held(record, extra, reason, moment.astimezone(timezone.utc), asked=new)
+            self._write(record)
             return record
         given = self.credentials() or (None, None, None)
-        http_get = self.http_get
-        if http_get is None:
-            import requests
-            http_get = requests.get
+        http_get = self._http()
         try:
             price = self.price()
         except Exception:
@@ -209,8 +281,30 @@ class OptionsView:
             price = price.get("last")
         record = fetch(self.symbol, _number(price) if price is not None else None, given[0], given[1], given[2],
                        http_get=http_get, now=self.now, underlying_as_of=price_time)
+        held, reason = self._held_symbols()
+        missing = [symbol for symbol in held if symbol not in _asked(record)]
+        extra = []
+        if missing:
+            extra, reason = fetch_held(missing, given[0], given[1], http_get=http_get, now=self.now)
+        if extra or reason:
+            record = _with_held(record, extra, reason, moment.astimezone(timezone.utc), asked=missing)
         self._write(record)
         return record
+
+    def _http(self):
+        if self.http_get is not None:
+            return self.http_get
+        import requests
+        return requests.get
+
+    def _held_symbols(self):
+        """The held contracts to quote, and why they could not be read."""
+        if self.held is None:
+            return [], None
+        try:
+            return sorted({s for s in self.held() if isinstance(s, str) and _OCC.fullmatch(s)}), None
+        except Exception as error:
+            return [], f"could not read held contracts ({type(error).__name__})"
 
     def _write(self, record):
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -262,15 +356,21 @@ def options_line(record, *, now=None):
 
 
 def options_at_decision(record, moment):
-    """Copy cached contracts and freeze their freshness at the decision time."""
-    if not record or not record.get("contracts"):
+    """Copy cached contracts, held ones too, and freeze their freshness at the decision time."""
+    if not record or not (record.get("contracts") or record.get("held")):
         return record
-    contracts = []
-    for contract in record["contracts"]:
-        quoted = _time(contract.get("quote_time"))
-        stale = quoted is None or not 0 <= (moment - quoted).total_seconds() <= STALE_QUOTE_SECONDS
-        contracts.append(dict(contract, stale=bool(contract.get("stale")) or stale))
-    return dict(record, contracts=contracts)
+
+    def frozen(rows):
+        out = []
+        for contract in rows:
+            quoted = _time(contract.get("quote_time"))
+            stale = quoted is None or not 0 <= (moment - quoted).total_seconds() <= STALE_QUOTE_SECONDS
+            out.append(dict(contract, stale=bool(contract.get("stale")) or stale))
+        return out
+    copy = dict(record, contracts=frozen(record.get("contracts") or []))
+    if record.get("held"):
+        copy["held"] = frozen(record["held"])
+    return copy
 
 
 def options_evidence(record):

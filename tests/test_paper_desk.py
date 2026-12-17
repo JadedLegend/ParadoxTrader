@@ -300,6 +300,33 @@ class PaperDeskTests(unittest.TestCase):
         self.assertEqual([fill["client_order_id"] for fill in self.broker.list_fills()],
                          [f"same-{index:02d}" for index in range(20)])
 
+    def test_held_symbols_lists_every_agents_open_contracts(self):
+        self.assertEqual(self.desk.held_symbols(), [])
+        self.open(2)
+        self.desk.open_trade("oracle", "s1", trade(1, option_type="put", strike=590), view(), now=NOW)
+        self.assertEqual(self.desk.held_symbols(), [CALL, PUT])
+        self.desk.close_trade("alchemist", "c1", {"symbol": CALL, "reason": "Done."}, view(), now=NOW)
+        self.assertEqual(self.desk.held_symbols(), [PUT])
+        self.open(2, move="m2")
+        self.desk.close_trade("alchemist", "c2", {"symbol": CALL, "reason": "Half.", "contracts": 1}, view(), now=NOW)
+        self.assertEqual(self.desk.held_symbols(), [CALL, PUT])  # One contract still held.
+        self.desk.settle_expiry("oracle", PUT, 600, close_date="2027-01-15",
+                                now=datetime(2027, 1, 16, 15, 0, tzinfo=timezone.utc))
+        self.assertEqual(self.desk.held_symbols(), [CALL])  # Settled at expiry: no longer held.
+
+    def test_held_symbols_does_not_rebuild_every_ledger(self):
+        self.open(1)
+        self.desk.open_trade("oracle", "s1", trade(1, option_type="put", strike=590), view(), now=NOW)
+        with mock.patch.object(PaperDesk, "_ledger", side_effect=AssertionError("ledger rebuilt per agent")):
+            self.assertEqual(self.desk.held_symbols(), [CALL, PUT])
+
+    def test_a_held_contract_quoted_by_symbol_can_be_closed(self):
+        self.open(1)
+        held_only = {"status": "open", "symbol": "SPY", "contracts": [], "held": [contract(bid=6.0, ask=6.2)]}
+        result = self.desk.close_trade("alchemist", "c-held", {"symbol": CALL, "reason": "Target hit."}, held_only, now=NOW)
+        self.assertEqual(result["status"], "filled")
+        self.assertEqual(self.desk.held_symbols(), [])
+
     def test_close_in_progress_blocks_a_second_close(self):
         self.open(2)
         self.broker.fail_after_accept_once = True

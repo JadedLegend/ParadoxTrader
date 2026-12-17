@@ -226,6 +226,12 @@ class OwnerSettings:
                 return key_id, secret, f"{agent} paper account" + ("" if agent == chosen else " (fallback)")
         return None
 
+    def trading_on(self, agent):
+        """The owner's paper-trading switch for one agent. Off unless the owner turned it on.
+
+        It stops new trades only: an agent can always close what it already holds."""
+        return self._latest().get(f"trading.{agent}") is True
+
     def subreddits(self):
         """The subreddits the window reads, or None to use the default list."""
         value = self._latest().get("subreddits")
@@ -282,6 +288,7 @@ class OwnerSettings:
                 "subreddits": latest.get("subreddits"),
                 "options_symbol": latest.get("options_symbol"),
                 "data_account": latest.get("data_account"),
+                "trading": {agent: latest.get(f"trading.{agent}") is True for agent in AGENTS},
                 "key": {"set": key is not None, "ends_with": key[-4:] if key else None},
                 "secrets": secrets,
                 "history": history}
@@ -291,7 +298,7 @@ class OwnerSettings:
     def _validate(changes):
         if (not isinstance(changes, dict) or not changes
                 or set(changes) - {"models", "daily_budget_usd", "openrouter_key", "secrets", "watchlist", "subreddits",
-                                   "options_symbol", "data_account"}):
+                                   "options_symbol", "data_account", "trading"}):
             raise SettingsError("invalid_settings_fields")
         rows = []
         if "models" in changes:
@@ -336,6 +343,12 @@ class OwnerSettings:
             if changes["data_account"] not in AGENTS:
                 raise SettingsError("invalid_data_account")
             rows.append(("data_account", changes["data_account"]))
+        if "trading" in changes:
+            trading = changes["trading"]
+            if (not isinstance(trading, dict) or not trading or set(trading) - set(AGENTS)
+                    or any(type(value) is not bool for value in trading.values())):
+                raise SettingsError("invalid_trading_switch")
+            rows += [(f"trading.{agent}", trading[agent]) for agent in AGENTS if agent in trading]
         secrets = {}
         if "secrets" in changes:
             given = changes["secrets"]
