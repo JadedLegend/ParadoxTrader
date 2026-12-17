@@ -1,7 +1,7 @@
 # Paper trading: agents open and close their own trades
 
 Status: **decided by the owner on 2026-12-17:** a trade goes through by itself after the code checks, on
-paper only, under one owner switch. **The rest is a draft for the owner's review.** Nothing is built yet.
+paper only, under one owner switch; each agent's paper account starts at $10,000. **The rest is a draft for the owner's review.** Nothing is built yet.
 
 Builds on [`OPTIONS_CALLS.md`](OPTIONS_CALLS.md), the [evaluation protocol](../research/ParadoxEdgeTrader_Evaluation_Protocol.md),
 and the kept groundwork in `core/trading/` (mock broker, lineage store, paper lifecycle).
@@ -42,14 +42,16 @@ options, a plain-rule comparison) and the `paper-loop.md` brief (extend `Lineage
      no older than the options view's stale limit (30 minutes) at the moment of submission. The snapshot
      the agent saw is kept with the order.
    - Within limits: the cost of one trade, open positions per agent, and total money at risk per
-     account (see the open questions).
+     account (see below). Cost is limit price × 100 (the contract multiplier) × contracts. Quotes are
+     per share, so leaving out the 100 would understate the money at risk a hundredfold.
    - No duplicate: one move ID gives at most one order. This is the same retry rule as calls.
    - A `trade` move becomes inquiry → proposal → queue row → order. Passing the checks writes the queue
      approval itself, marked "approved by trading rules", so there is still one queue and one record of
      who allowed what. The pilot limits in `lifecycle.py` (Alchemist only, one demo contract) are lifted.
 4. **Closing always has a price.** The options view quotes only near-money contracts, so every held
    contract is also quoted on every wake, whatever its strike. If no quote comes back, the close is
-   recorded as "no quote, not filled" and the agent can try again. A price is never guessed.
+   recorded as "no quote, not filled" and the agent can try again. A price is never guessed. Phase 2
+   fetches each held contract by its symbol and adds it to the wake's snapshot beside the near-money set.
 5. **Expiry.** A position still open at expiry settles at a simulated intrinsic value, taken from the daily
    close `closes.py` already uses (Alpaca's IEX feed), the same way option calls settle now. It is
    labelled simulated, because it is not the official settlement price.
@@ -87,10 +89,9 @@ options, a plain-rule comparison) and the `paper-loop.md` brief (extend `Lineage
 Later, not in this spec: debit spreads and the playbooks in the owner's notes, automatic exits from the
 agent's own plan between wakes, forum discussion of trades, and council mode.
 
-## Open questions for the owner
+## Decided and open
 
-1. **Account size per agent.** The earlier plan used $100,000 each. The README says not to assume that.
-   Suggestion: $10,000 each.
-2. **Limits.** Suggestion: at most 5% of the account per trade, 5 open positions, and 25% of the account
-   at risk at once.
-3. **The real broker** for phase 5. This can wait until phases 1 to 4 run.
+- **Account size: decided.** $10,000 of paper money per agent (owner, 2026-12-17).
+- **Limits: open.** Suggestion: at most 5% of the account per trade ($500), 5 open positions, and 25% of
+  the account ($2,500) at risk at once.
+- **The real broker for phase 5: open.** This can wait until phases 1 to 4 run.

@@ -39,7 +39,7 @@ Key files to read before touching code
 Working rules
 - Extend `LineageStore` + `queue.py` + `lifecycle.py` rather than creating a second approval queue or reviving `council.py` / `alpaca.py:submit_trade`.
 - Keep `api/rehearsal.py` strictly GET-only and isolated; agents never hold trading keys or call broker endpoints directly inside a wake; their trades reach a paper venue only through the code checks in `docs/specs/PAPER_TRADING.md` (owner's decision, 2026-12-17).
-- Paper trading must be explicitly armed and run on a verified paper venue only: the practice broker needs no trading credentials, and a real adapter uses that broker's paper credentials (the `PK...` check applies to Alpaca only). It is bounded initially to defined-risk long options / debit spreads (no margin, no short options, no live keys).
+- Paper trading must be explicitly armed and run on a verified paper venue only: the practice broker needs no trading credentials, and a real adapter uses that broker's paper credentials (the `PK...` check applies to Alpaca only). It is bounded initially to single-leg long calls and puts (no spreads, margin, short options or live keys) until `docs/specs/PAPER_TRADING.md` is expanded.
 - Preserve separation between observation, interpretation, proposal, authorization, order intent, fill, position, and later review. Never overwrite a proposal with an outcome.
 - Commit local intent and deterministic `client_order_id` before any broker call; reconciliation must be read-only and idempotent on restart.
 - Track gross vs net results, fees, slippage assumptions, and model/data costs separately; unknown costs remain `"unknown"`, never `0`.
