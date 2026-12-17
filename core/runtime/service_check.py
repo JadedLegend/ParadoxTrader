@@ -146,6 +146,9 @@ def check_services(secret, *, http_get, http_post):
                note="Checked with the usage endpoint, which reads no posts."),
     ]
 
+    jobs.append(simple("RelayAI", "models", "relayai", "https://ru.cheapvibecode.ru/v1/models",
+                       headers=lambda v: {"Authorization": "Bearer " + v}, ok=has_data,
+                       note="Checked with the model list, which spends nothing."))
     jobs.append(simple("Reddit", "news", "redditapis_token", "https://api.redditapis.com/api/reddit/posts",
                        params=lambda v: {"subreddit": "stocks", "sort": "hot", "limit": 1},
                        headers=lambda v: {"Authorization": "Bearer " + v}, ok=has_data,

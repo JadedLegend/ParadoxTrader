@@ -76,6 +76,11 @@ def build(root, config_path):
         chosen = settings.key() if settings is not None else None
         return chosen or os.environ.get("REHEARSAL_OPENROUTER_API_KEY", "").strip() or None
 
+    def relay_key():
+        """The RelayAI key (docs/specs/RELAY_ROUTE.md), for relay models only."""
+        from core.runtime.rehearsal.relay import SECRET_SLOT
+        return settings.secret(SECRET_SLOT) if settings is not None else None
+
     def prepare_day(budget_usd, wakes_per_agent, models=None):
         if schedule.mode == "real":
             manifest = cli.manifest_for("real", models_file=schedule.models_file, models=models,
@@ -129,7 +134,7 @@ def build(root, config_path):
         from core.runtime.rehearsal.provider import OpenRouterTransport
         snapshot_profiles(store, run_id, REPO)
         if schedule.mode == "real":
-            transport = OpenRouterTransport(key())
+            transport = OpenRouterTransport(key(), relay_key=relay_key())
             return RehearsalController(store, run_id, transport=transport, repo_root=REPO,
                                        market=market_window(owner), options=options_view(),
                                        feeds=market_feeds()).run_wake(owner, step=step)
@@ -148,7 +153,7 @@ def build(root, config_path):
         return read(symbols, start, end, given[0], given[1], http_get=requests.get)
 
     return Heartbeat(store, schedule, prepare_day=prepare_day, run_wake=run_wake,
-                     settings=settings, key_present=lambda: key() is not None,
+                     settings=settings, key_present=lambda: key() is not None or relay_key() is not None,
                      fetch_closes=fetch_closes if settings is not None and schedule.mode == "real" else None)
 
 

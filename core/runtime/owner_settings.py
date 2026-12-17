@@ -64,6 +64,9 @@ SECRET_SLOTS = {
     "etoro_api_key": _GENERIC,
     "etoro_user_key": _GENERIC,
     "signalstack_webhook": _GENERIC,
+    # A second model route beside OpenRouter (docs/specs/RELAY_ROUTE.md): used only
+    # for agents whose model starts with relayai/.
+    "relayai": _GENERIC,
 }
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 

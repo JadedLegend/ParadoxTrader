@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { checkConnection, getConnectionCheck, getSettings, saveSettings, type ConnectionCheck, type OwnerSettings, type SettingsChanges } from '../api'
 import { REHEARSAL_AGENTS } from '../rehearsal/contracts'
+import { RELAY_MODELS, RELAY_PREFIX } from '../relayModels'
 
 const SLOTS = [...REHEARSAL_AGENTS.map(agent => ({ id: agent.id as string, name: agent.name })), { id: 'witness', name: 'Witness' }]
 const CATALOG_URL = 'https://openrouter.ai/api/v1/models'
@@ -8,6 +9,8 @@ const CATALOG_URL = 'https://openrouter.ai/api/v1/models'
 interface SecretItem { id: string; name: string; placeholder: string; note: string }
 const entry = (id: string, name: string, placeholder = '', note = ''): SecretItem => ({ id, name, placeholder, note })
 const SECRET_GROUPS: { id: string; title: string; help: string; items: SecretItem[] }[] = [
+  { id: 'routes', title: 'Model routes', help: 'A second way for agents to reach a model, beside OpenRouter.',
+    items: [entry('relayai', 'RelayAI key', '', 'For agents whose model starts with relayai/. Uses your RelayAI allowance, which is not counted in dollars.')] },
   { id: 'alpaca', title: 'Paper trading: one Alpaca account per agent',
     help: 'Paper-trading keys only. Live keys (AK...) are refused.',
     items: REHEARSAL_AGENTS.flatMap(agent => [
@@ -192,7 +195,7 @@ export default function Settings() {
     <div className="settings">
       <header className="page-header">
         <h1 className="page-title">Settings</h1>
-        <p className="page-sub">Each agent's model, the OpenRouter key and the daily budget. Changes apply from each agent's next wake.</p>
+        <p className="page-sub">Each agent's model, the OpenRouter and RelayAI keys, and the daily budget. Changes apply from each agent's next wake.</p>
       </header>
       {message && <div className="notice" role="status">{message}</div>}
       {error && <div className="error-msg mb-16" role="alert">{error}</div>}
@@ -201,8 +204,9 @@ export default function Settings() {
         <h2 className="card-title" id="settings-models">Models</h2>
         <p className="settings-help">{catalogFailed
           ? 'The OpenRouter model list could not be loaded, so type the exact model ID (for example deepseek/deepseek-v3.2).'
-          : 'Pick from the OpenRouter catalog or type a model ID. Prices are per million tokens, input / output.'}</p>
-        <datalist id="openrouter-models">{(catalog ?? []).map(row => <option key={row.id} value={row.id} />)}</datalist>
+          : 'Pick from the OpenRouter catalog or type a model ID. Prices are per million tokens, input / output.'}
+          {' '}Models starting with relayai/ run on RelayAI with its key below.</p>
+        <datalist id="openrouter-models">{[...RELAY_MODELS, ...(catalog ?? []).map(row => row.id)].map(id => <option key={id} value={id} />)}</datalist>
         <div className="settings-models">
           {SLOTS.map(slot => {
             const price = prices.get(models[slot.id])
@@ -211,7 +215,9 @@ export default function Settings() {
               <input id={`model-${slot.id}`} className="input" list="openrouter-models" value={models[slot.id] ?? ''}
                 placeholder="Not chosen yet" spellCheck={false} autoComplete="off"
                 onChange={event => setModels(current => ({ ...current, [slot.id]: event.target.value }))} />
-              <span className="settings-note">{price ? `${perMillion(price.prompt)} / ${perMillion(price.completion)}`
+              <span className="settings-note">{models[slot.id]?.startsWith(RELAY_PREFIX)
+                ? RELAY_MODELS.includes(models[slot.id]) ? 'RelayAI allowance, not counted in dollars' : 'Not a RelayAI model this app knows'
+                : price ? `${perMillion(price.prompt)} / ${perMillion(price.completion)}`
                 : models[slot.id] && catalog ? 'Not in the current catalog' : ''}</span>
             </div>
           })}

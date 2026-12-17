@@ -19,6 +19,8 @@ import time
 
 from core.usage.pricing import decimal_text, decimal_value, validate_model
 
+from . import relay
+
 AGENT_IDS = ("tempest", "siren", "alchemist", "weaver", "oracle", "shadow", "paradox_hunter")
 CAPABILITIES = ("rest", "journal", "inquire", "library", "roam")
 LIMIT_CEILINGS = {
@@ -376,9 +378,14 @@ class OpenRouterTransport:
     offline by default. An explicit is_live=True override is useful for guarded
     real-mode mock tests; the CLI must never infer real authorization from a key.
     """
-    def __init__(self, api_key, *, http_post=None, is_live=None):
-        if (not isinstance(api_key, str) or not api_key.strip() or len(api_key) > 1024
-                or any(ord(c) <= 32 or ord(c) == 127 for c in api_key)):
+    def __init__(self, api_key, *, relay_key=None, http_post=None, is_live=None):
+        # Each route has its own key, and either one is enough: a wake whose route
+        # has no key fails before anything is reserved (route_key_missing).
+        for key in (api_key, relay_key):
+            if key is not None and (not isinstance(key, str) or not key.strip() or len(key) > 1024
+                                    or any(ord(c) <= 32 or ord(c) == 127 for c in key)):
+                raise ProviderError("explicit_api_key_required")
+        if api_key is None and relay_key is None:
             raise ProviderError("explicit_api_key_required")
         if http_post is not None and not callable(http_post):
             raise ProviderError("invalid_http_transport")
@@ -387,6 +394,7 @@ class OpenRouterTransport:
         if http_post is None and is_live is False:
             raise ProviderError("offline_http_injection_required")
         self._api_key = api_key
+        self._relay_key = relay_key
         self._http_post = http_post
         self.is_live = http_post is None if is_live is None else is_live
 
@@ -412,6 +420,10 @@ class OpenRouterTransport:
         model = manifest["agent_models"][agent_id]
         row = next(row for row in manifest["catalog_snapshot"]["models"] if row["id"] == model)
         pricing = row["pricing"]
+        on_relay = relay.is_relay(model)
+        route_key = self._relay_key if on_relay else self._api_key
+        if route_key is None:
+            raise ProviderError("route_key_missing")
         with localcontext() as context:
             context.prec = 180
             reserved = (Decimal(pricing["prompt"]) * input_bytes
@@ -423,6 +435,12 @@ class OpenRouterTransport:
                                 "max_price": {"prompt": _price_number(pricing["prompt"], 1000000),
                                               "completion": _price_number(pricing["completion"], 1000000),
                                               "request": _price_number(pricing["request"])}}}
+        url = "https://openrouter.ai/api/v1/chat/completions"
+        if on_relay:
+            # The bare model name, the relay's output-cap field, no OpenRouter routing fields.
+            url = relay.CHAT_URL
+            payload = {"model": relay.bare(model), "messages": full_messages,
+                       "max_completion_tokens": limits["max_output_tokens"], "stream": False}
         post = self._http_post
         if post is None:
             import requests
@@ -435,6 +453,7 @@ class OpenRouterTransport:
         outcome, usage = "transport_error", _usage_metadata(None)
         started = time.perf_counter()
         upstream_provider = None
+        relay_mismatch = False
         failure = None
         finish_reason = None
         from .store import RehearsalStopped
@@ -454,8 +473,8 @@ class OpenRouterTransport:
             raise ProviderError("request_context_unavailable") from None
         try:
             try:
-                response = post("https://openrouter.ai/api/v1/chat/completions",
-                                headers={"Authorization": "Bearer " + self._api_key,
+                response = post(url,
+                                headers={"Authorization": "Bearer " + route_key,
                                          "Content-Type": "application/json"},
                                 json=payload, timeout=limits["request_timeout_seconds"],
                                 allow_redirects=False)
@@ -470,6 +489,14 @@ class OpenRouterTransport:
                     raise ProviderError("invalid_response") from None
                 data = None  # An error page that is not JSON: its status still says what happened.
             usage = _usage_metadata(data)
+            if on_relay:
+                # The relay's cost is in its own allowance units, never dollars: on every
+                # outcome the charge stays unknown. A model name it echoes back is the bare
+                # one; anything else present, malformed included, is a mismatch.
+                usage["provider_cost_usd"] = None
+                echoed = data.get("model") if isinstance(data, dict) else None
+                relay_mismatch = echoed is not None and echoed != relay.bare(model)
+                usage["response_model"] = model if echoed is not None and not relay_mismatch else None
             upstream_provider = _provider(data)
             if type(status) is not int or not 200 <= status < 300:
                 # A plain refusal is never billed. A server failure or a timeout might be.
@@ -477,7 +504,7 @@ class OpenRouterTransport:
                 raise ProviderError("http_rejected" if refused else "http_unconfirmed")
             if not isinstance(data, dict) or data.get("error") is not None:
                 raise ProviderError("provider_rejected")
-            if usage["response_model"] is not None and usage["response_model"] != model:
+            if relay_mismatch or (usage["response_model"] is not None and usage["response_model"] != model):
                 raise ProviderError("returned_model_mismatch")
             choices = data.get("choices")
             if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):

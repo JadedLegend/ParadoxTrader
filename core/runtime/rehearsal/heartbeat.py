@@ -711,7 +711,7 @@ class Heartbeat:
         elif self.schedule.dispatch == "clock-only":
             reason = "clock-only mode: wake times are recorded, nothing is dispatched"
         elif self.schedule.mode == "real" and not self.key_present():
-            reason = "the OpenRouter key is not set"
+            reason = "no model key is set (OpenRouter or RelayAI)"
         elif run is not None and run["status"] not in ("prepared", "open"):
             reason = f"today's day is {run['status']}"
         elif self.daily_budget() - reserved < MIN_REMAINING_USD:

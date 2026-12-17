@@ -248,7 +248,8 @@ def _heartbeat_app(sessions_root, settings_dir, config_path):
         settings = OwnerSettings(settings_dir)
         heartbeat = Heartbeat(RehearsalStore(Path(sessions_root)), load_schedule(config_path),
                               prepare_day=None, run_wake=None, settings=settings,
-                              key_present=lambda: settings.key() is not None)
+                              key_present=lambda: settings.key() is not None
+                              or settings.secret("relayai") is not None)
         return dict(day_view(heartbeat, settings_dir=settings_dir), available=True)
 
     async def handle(request):

@@ -52,7 +52,10 @@ def manifest_for(mode='offline', *, models_file=None, models=None, catalog_file=
     if mode == 'real':
         if bool(catalog_file) == bool(fetch_catalog):
             raise ValueError('real_prepare_requires_one_catalog_source')
-        if fetch_catalog:
+        from core.runtime.rehearsal import relay
+        if fetch_catalog and all(relay.is_relay(model) for model in models.values()):
+            catalog = {'data': []}  # Relay models only: OpenRouter's catalog is not needed.
+        elif fetch_catalog:
             # Public catalog GET only; no authorization header or paid inference.
             import requests
             response = requests.get('https://openrouter.ai/api/v1/models', timeout=20, allow_redirects=False)
@@ -65,6 +68,11 @@ def manifest_for(mode='offline', *, models_file=None, models=None, catalog_file=
             catalog = read_json(catalog_file)
         if isinstance(catalog, dict) and catalog.get('synthetic') is True:
             raise ValueError('synthetic_catalog_not_for_real_prepare')
+        if isinstance(catalog, dict) and isinstance(catalog.get('data'), list):
+            # Relay models join the snapshot with their limits and $0 prices (docs/specs/RELAY_ROUTE.md).
+            catalog = {**catalog, 'data': [row for row in catalog['data']
+                                           if not (isinstance(row, dict) and relay.is_relay(row.get('id')))]
+                       + relay.catalog_rows(models.values())}
     else:
         from core.runtime.rehearsal.examples import synthetic_catalog
         catalog = synthetic_catalog(models)

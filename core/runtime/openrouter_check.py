@@ -163,10 +163,19 @@ def check_connection(key, models, *, http_get=None, http_post=None, now=None):
         if model:
             by_model.setdefault(model, []).append(slot_name(slot))
     unset = [slot_name(slot) for slot, model in models.items() if not model]
-    catalog = checker.catalog() if by_model else {}
+    from core.runtime.rehearsal import relay
+    on_openrouter = [model for model in by_model if not relay.is_relay(model)]
+    catalog = checker.catalog() if on_openrouter else {}
 
     def one(model):
         used_by = by_model[model]
+        if relay.is_relay(model):
+            # Never sent to OpenRouter. The RelayAI key row below says whether the key works.
+            if relay.bare(model) not in relay.MODELS:
+                return {"model": model, "used_by": used_by, "kind": "relay", "status": "fail",
+                        "message": "Not a RelayAI model this app knows. Pick one from the list."}
+            return {"model": model, "used_by": used_by, "kind": "relay", "status": "ok",
+                    "message": "Runs on RelayAI and uses its allowance. Not counted in dollars."}
         row = catalog.get(model) if catalog is not None else None
         if catalog is not None and row is None:
             return {"model": model, "used_by": used_by, "kind": "unknown", "status": "fail",
@@ -186,7 +195,8 @@ def check_connection(key, models, *, http_get=None, http_post=None, now=None):
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(one, sorted(by_model)))
-    statuses = [key_state["status"]] + [item["status"] for item in results]
+    # With every agent on RelayAI, a missing or refused OpenRouter key stops no one.
+    statuses = ([key_state["status"]] if on_openrouter or not by_model else []) + [item["status"] for item in results]
     agents_unset = [name for name in unset if name != "Witness"]  # The witness's model is optional for now.
     overall = "fail" if "fail" in statuses else "warn" if "warn" in statuses or agents_unset else "ok"
     stamp = (now or (lambda: datetime.now(timezone.utc)))().isoformat()
