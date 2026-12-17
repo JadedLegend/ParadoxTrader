@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   check:
-    uses: JadedLegend/Runners/.github/workflows/check.yml@claude/admiring-merkle-81b99a
+    uses: JadedLegend/Runners/.github/workflows/check.yml@main
     with:
       node-dir: frontend
       apt-packages: poppler-utils # pdftotext, for library import tests
