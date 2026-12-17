@@ -192,6 +192,27 @@ class HeldTests(Blocked):
         later = options_at_decision(record, OPEN + timedelta(hours=1))
         self.assertTrue(later["held"][0]["stale"])  # Frozen at the decision time like the rest.
 
+    def test_a_contract_bought_since_the_last_read_is_quoted_on_the_next_read(self):
+        for rows, quoted in ((None, [self.FAR]), ({}, [])):
+            with self.subTest(quoted=quoted):
+                (self.root / "options.json").unlink(missing_ok=True)
+                held = []
+                http, calls = self.held_http(held_rows=rows)
+                view = OptionsView(self.root, "SPY", lambda: (KEY_ID, SECRET, None), lambda: 733.4,
+                                   http_get=http, now=lambda: OPEN, held=lambda: list(held))
+                first = view.read()
+                self.assertNotIn("held", first)
+                held.append(self.FAR)  # Bought after that read, inside the same refresh window.
+                second = view.read()
+                self.assertEqual([url for url, _ in calls], [SNAPSHOTS_URL.format(symbol="SPY"), HELD_URL])
+                self.assertEqual(second["checked_at"], first["checked_at"])  # Near-money set kept.
+                self.assertEqual([c["symbol"] for c in second["held"]], quoted)
+                if not quoted:
+                    self.assertEqual(second["held_reason"], "no quote came back for 1 held contract")
+                self.assertEqual(view.cached(), second)
+                view.read()
+                self.assertEqual(len(calls), 2)  # Asked once per refresh, not on every read.
+
     def test_no_quote_back_is_said_plainly_and_nothing_is_invented(self):
         for status, rows, reason in ((500, {}, "options data answered 500"),
                                      (200, {}, "no quote came back for 1 held contract")):

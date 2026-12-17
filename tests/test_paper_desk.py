@@ -307,6 +307,18 @@ class PaperDeskTests(unittest.TestCase):
         self.assertEqual(self.desk.held_symbols(), [CALL, PUT])
         self.desk.close_trade("alchemist", "c1", {"symbol": CALL, "reason": "Done."}, view(), now=NOW)
         self.assertEqual(self.desk.held_symbols(), [PUT])
+        self.open(2, move="m2")
+        self.desk.close_trade("alchemist", "c2", {"symbol": CALL, "reason": "Half.", "contracts": 1}, view(), now=NOW)
+        self.assertEqual(self.desk.held_symbols(), [CALL, PUT])  # One contract still held.
+        self.desk.settle_expiry("oracle", PUT, 600, close_date="2027-01-15",
+                                now=datetime(2027, 1, 16, 15, 0, tzinfo=timezone.utc))
+        self.assertEqual(self.desk.held_symbols(), [CALL])  # Settled at expiry: no longer held.
+
+    def test_held_symbols_does_not_rebuild_every_ledger(self):
+        self.open(1)
+        self.desk.open_trade("oracle", "s1", trade(1, option_type="put", strike=590), view(), now=NOW)
+        with mock.patch.object(PaperDesk, "_ledger", side_effect=AssertionError("ledger rebuilt per agent")):
+            self.assertEqual(self.desk.held_symbols(), [CALL, PUT])
 
     def test_a_held_contract_quoted_by_symbol_can_be_closed(self):
         self.open(1)

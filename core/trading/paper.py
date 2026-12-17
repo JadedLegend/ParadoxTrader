@@ -224,13 +224,20 @@ class PaperDesk:
 
     def held_symbols(self):
         """Every contract any agent holds now, so each wake can quote it whatever its strike."""
+        # One pass in SQL over fills and settlements, the same sums _ledger makes per agent.
         with self._connection() as conn:
             _ensure_schema(conn)
-            agents = [row["agent_id"] for row in conn.execute("SELECT DISTINCT agent_id FROM paper_moves")]
-            held = set()
-            for agent in agents:
-                held.update(symbol for symbol, qty in self._ledger(conn, agent)[1].items() if qty > 0)
-        return sorted(held)
+            rows = conn.execute(
+                "SELECT agent_id, symbol, SUM(qty) AS qty FROM ("
+                " SELECT m.agent_id, m.symbol, CASE m.kind WHEN 'trade' THEN f.qty ELSE -f.qty END AS qty"
+                " FROM paper_moves m"
+                " JOIN lineage_operations o ON o.agent_id=m.agent_id"
+                "  AND o.operation_key='paper:' || m.move_id || ':proposal'"
+                " JOIN lineage_fills f ON f.proposal_id=o.result_id AND f.agent_id=m.agent_id"
+                " WHERE m.outcome='accepted'"
+                " UNION ALL SELECT agent_id, symbol, -qty FROM paper_settlements"
+                ") GROUP BY agent_id, symbol HAVING SUM(qty) > 0").fetchall()
+        return sorted({row["symbol"] for row in rows})
 
     def account(self, agent_id):
         """The agent's paper account: cash left, open positions with their exit plans, realized gains."""

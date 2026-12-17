@@ -206,11 +206,20 @@ def fetch_held(symbols, key_id, secret, *, http_get, now):
     return contracts, "; ".join(dict.fromkeys(problems)) or None
 
 
-def _with_held(record, extra, reason, stamp):
+def _asked(record):
+    """Symbols this record already holds a quote for or has asked about."""
+    rows = [*(record.get("contracts") or []), *(record.get("held") or [])]
+    return {item.get("symbol") for item in rows if isinstance(item, dict)} | set(record.get("held_asked") or [])
+
+
+def _with_held(record, extra, reason, stamp, asked=()):
     """Add the held contracts beside the near-money set, under their own key."""
-    record = dict(record, held=extra)
+    record = dict(record, held=[*(record.get("held") or []), *extra])
+    if asked:
+        record["held_asked"] = sorted({*(record.get("held_asked") or []), *asked})
     if reason:
-        record["held_reason"] = reason
+        earlier = record.get("held_reason")
+        record["held_reason"] = reason if not earlier or reason in earlier else f"{earlier}; {reason}"
     if extra and record.get("status") == "unavailable":
         fresh = any(not item["stale"] for item in extra)
         record["status"] = "open" if market_open(stamp) and fresh else "closed"
@@ -249,12 +258,18 @@ class OptionsView:
                         "reason": "market closed and no options read yet"}
             return dict(record, status="closed") if record.get("contracts") else record
         if checked is not None and 0 <= (moment - checked).total_seconds() < REFRESH_SECONDS:
+            # A contract bought since this record was read is quoted now, not at the next refresh.
+            held, _ = self._held_symbols()
+            new = [symbol for symbol in held if symbol not in _asked(record)]
+            if not new:
+                return record
+            given = self.credentials() or (None, None, None)
+            extra, reason = fetch_held(new, given[0], given[1], http_get=self._http(), now=self.now)
+            record = _with_held(record, extra, reason, moment.astimezone(timezone.utc), asked=new)
+            self._write(record)
             return record
         given = self.credentials() or (None, None, None)
-        http_get = self.http_get
-        if http_get is None:
-            import requests
-            http_get = requests.get
+        http_get = self._http()
         try:
             price = self.price()
         except Exception:
@@ -266,21 +281,30 @@ class OptionsView:
             price = price.get("last")
         record = fetch(self.symbol, _number(price) if price is not None else None, given[0], given[1], given[2],
                        http_get=http_get, now=self.now, underlying_as_of=price_time)
-        held, reason = [], None
-        if self.held is not None:
-            try:
-                held = sorted({s for s in self.held() if isinstance(s, str) and _OCC.fullmatch(s)})
-            except Exception as error:
-                reason = f"could not read held contracts ({type(error).__name__})"
-        quoted = {item["symbol"] for item in record.get("contracts") or []}
-        missing = [symbol for symbol in held if symbol not in quoted]
+        held, reason = self._held_symbols()
+        missing = [symbol for symbol in held if symbol not in _asked(record)]
         extra = []
         if missing:
             extra, reason = fetch_held(missing, given[0], given[1], http_get=http_get, now=self.now)
         if extra or reason:
-            record = _with_held(record, extra, reason, moment.astimezone(timezone.utc))
+            record = _with_held(record, extra, reason, moment.astimezone(timezone.utc), asked=missing)
         self._write(record)
         return record
+
+    def _http(self):
+        if self.http_get is not None:
+            return self.http_get
+        import requests
+        return requests.get
+
+    def _held_symbols(self):
+        """The held contracts to quote, and why they could not be read."""
+        if self.held is None:
+            return [], None
+        try:
+            return sorted({s for s in self.held() if isinstance(s, str) and _OCC.fullmatch(s)}), None
+        except Exception as error:
+            return [], f"could not read held contracts ({type(error).__name__})"
 
     def _write(self, record):
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
