@@ -54,7 +54,7 @@ How to work
 4. Always finish by invoking `review-finish` before reporting ready for PR/review.
 
 Non-negotiable walls
-- Agents never hold trading keys; nothing an agent can choose may place, change, or cancel an order.
+- Agents never hold trading keys. An agent's choice reaches a broker only through the code checks in `docs/specs/PAPER_TRADING.md`, only on a paper venue, and only while the owner's trading switch is on (owner's decision, 2026-12-17).
 - Restricted inspection (`api/rehearsal.py`) stays GET-only and idle at startup.
 - Do not launch `api/app.py` (it starts the legacy scheduler).
 - Builder MCP servers (such as `figma-dev-mode` in `kilo.json`) are for builders only; never wire them into ParadoxTrader agents.

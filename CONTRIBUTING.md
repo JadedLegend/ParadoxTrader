@@ -15,7 +15,7 @@ Keep changes small and say in plain words why they help. Reuse what is already h
 
 ## The walls that do not move
 
-- **Agents never hold trading keys.** Nothing an agent can choose may place, change or cancel an order.
+- **Agents never hold trading keys.** An agent's choice reaches a broker only through the code checks in [`PAPER_TRADING.md`](docs/specs/PAPER_TRADING.md), only on a paper venue, and only while the owner's trading switch is on (owner's decision, 2026-12-17). Until that spec's phase 2 is built, nothing an agent can choose places, changes or cancels an order.
 - **Never type real keys, and never print secrets.** Do not print environment values or the server's private config, not even in a log or a test. Tests are offline and need no secrets.
 - **MCP servers and builder tools are for builders, not for the agents.** Do not wire them into anything an agent can reach.
 - **Paper first.** No live trading, margin or short options until the owner decides, after the paper loop works.
