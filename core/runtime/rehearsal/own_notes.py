@@ -70,7 +70,8 @@ CREATE TRIGGER IF NOT EXISTS revisions_no_delete BEFORE DELETE ON revisions
 
 def _line(value, limit):
     if (not isinstance(value, str) or not value.strip() or len(value) > limit
-            or any(ord(c) < 32 for c in value)):
+            or any(ord(c) < 32 or 0xD800 <= ord(c) <= 0xDFFF for c in value)):
+        # A lone surrogate (from an escaped one in the JSON) cannot be stored as UTF-8.
         raise ValueError("invalid own notes line")
     return value
 

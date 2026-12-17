@@ -62,7 +62,8 @@ class OwnNotesStoreTests(test_left_off.Blocked):
         for bad in (None, {}, "focus", {"soul": "x"}, {"focus": ""}, {"focus": "two\nlines"},
                     {"focus": "f" * 401}, {"self": "s" * 301}, {"questions": "not a list"},
                     {"questions": ["q"] * 9}, {"learned": ["l" * 201]}, {"learned": [""]},
-                    {"learned": [5]}, {"focus": "f" * 400, "self": "s" * 300, "learned": ["l" * 200] * 3}):
+                    {"learned": [5]}, {"focus": "a\ud800b"}, {"learned": ["\udfff"]},
+                    {"focus": "f" * 400, "self": "s" * 300, "learned": ["l" * 200] * 3}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 validate_revise(bad)
 
@@ -79,6 +80,9 @@ class OwnNotesStoreTests(test_left_off.Blocked):
         choice = validate_choice(json.dumps({"action": "rest", "remember": "r" * 300, "next": "n" * 300,
                                              "revise": full}))
         self.assertEqual(choice["revise"], full)  # A full revision fits beside both lines.
+        escaped_surrogate = '{"action":"rest","revise":{"focus":"a\\ud800b"}}'
+        with self.assertRaises(ValueError):  # Refused at the choice, so the wake never fails to store it.
+            validate_choice(escaped_surrogate)
         for bad in ({}, {"focus": ""}, {"mood": "x"}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 validate_choice(json.dumps({"action": "rest", "revise": bad}))
