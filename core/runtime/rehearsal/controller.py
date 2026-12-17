@@ -32,6 +32,7 @@ from .calls import (CALL_INSTRUCTIONS, CALL_OPTIONS, CALLS_FILE, OPTION_CALL_INS
                     VOL_CALL_INSTRUCTIONS, CallRefused, CallStore, call_results_line, open_calls_line)
 from .notebook import NOTEBOOK_FILE, NOTEBOOK_INSTRUCTIONS, NotebookStore, notebook_text
 from .left_off import LEFT_OFF_FILE, LEFT_OFF_INSTRUCTIONS, LeftOffStore, left_off_text
+from .own_notes import OWN_NOTES_FILE, OWN_NOTES_INSTRUCTIONS, OwnNotesStore, own_notes_text
 from .continuity import (clip_continuity, continuity_message, owner_continuity,
                          public_coverage)
 from .provider import AGENT_IDS, CAPABILITIES, ProviderError, bounded_input, validate_manifest
@@ -226,7 +227,7 @@ def _constant(value):
 
 def validate_choice(raw):
     """Strict whole JSON object; no fences, extraction, repair or guessed rest."""
-    if not isinstance(raw, str) or len(raw) > 1800:  # Room for a call reason, a notebook line and a next line.
+    if not isinstance(raw, str) or len(raw) > 3200:  # Room for a call reason, a notebook line, a next line and a revision.
         raise ValueError("invalid_choice")
     try:
         choice = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_constant)
@@ -467,6 +468,8 @@ class RehearsalController:
         # Everything here comes from the same committed context on first send
         # and resume. Quoted text is user-role data BELOW final instructions.
         content = private_context.get("choice_instructions", LEGACY_CHOICE_INSTRUCTIONS)
+        if private_context.get("own_notes"):
+            content = private_context["own_notes"] + "\n\n" + content  # Near the top, under the next line.
         if private_context.get("left_off"):
             content = private_context["left_off"] + "\n\n" + content  # The very top of the page.
         if private_context["include_metadata"] and private_context.get("metadata_format") == "menu":
@@ -501,11 +504,15 @@ class RehearsalController:
             instructions += (f"\nThis wake allows up to {step[1]} choices; this is choice {step[0]} of {step[1]}. "
                              + ("Choosing rest ends the wake." if step[0] < step[1] else "It is the last one."))
         private = {"continuity": continuity, "include_metadata": True, "include_continuity": True,
-                   "choice_instructions": instructions + NOTEBOOK_INSTRUCTIONS + LEFT_OFF_INSTRUCTIONS,
+                   "choice_instructions": instructions + NOTEBOOK_INSTRUCTIONS + LEFT_OFF_INSTRUCTIONS
+                   + OWN_NOTES_INSTRUCTIONS,
                    "metadata_format": "menu", "notebook": self._notebook_page(job)}
         left_off = self._left_off_page(job)
         if left_off:
             private["left_off"] = left_off
+        own_notes = self._own_notes_page(job)
+        if own_notes:
+            private["own_notes"] = own_notes
         opened = self._opened_this_wake(job)
         if opened:
             private["open_skills"] = opened
@@ -630,6 +637,19 @@ class RehearsalController:
         with self._memory_lock:
             self._left_off().add(job["agent_id"], run_id=self.run_id, wake_id=job["wake_id"], content=line)
 
+    def _own_notes(self):
+        return OwnNotesStore(self.store.safe_run_file(self.run_id, OWN_NOTES_FILE))
+
+    def _own_notes_page(self, job):
+        """This owner's notes as last revised, frozen with the move's context."""
+        with self._memory_lock:
+            return own_notes_text(self._own_notes().current(job["agent_id"]))
+
+    def _revise(self, job, revision):
+        """Keep this move's revision, once per move. Every version stays in the record."""
+        with self._memory_lock:
+            self._own_notes().add(job["agent_id"], run_id=self.run_id, wake_id=job["wake_id"], revision=revision)
+
     def _remember(self, job, line):
         """Keep this move's line. Once per move; a line that does not fit is kept
         as "did not fit" and quoted back, never silently dropped."""
@@ -705,9 +725,11 @@ class RehearsalController:
         continuity = details["private_context"]["continuity"]
         cap = self.manifest["limits"]["max_input_bytes"]
         left_off = details["private_context"].get("left_off")
-        if left_off:
-            # The provider checks the required activity and frozen line together before reserving spend.
-            messages = [messages[0], {"role": "user", "content": left_off}, *messages[1:]]
+        own_notes = details["private_context"].get("own_notes")
+        top = "\n\n".join(text for text in (left_off, own_notes) if text)
+        if top:
+            # The provider checks the required activity and frozen lines together before reserving spend.
+            messages = [messages[0], {"role": "user", "content": top}, *messages[1:]]
         notes = continuity_message(continuity)
         for skill in reversed(_open_skill_messages(details["private_context"], current_skill=current_skill)):
             # Newest first; a skill that would push out the owner's notes is set down.
@@ -961,6 +983,8 @@ class RehearsalController:
                 self._remember(job, choice["remember"])  # Kept even if the activity below fails.
             if "next" in choice:
                 self._leave_next(job, choice["next"])  # Kept even if the activity below fails.
+            if "revise" in choice:
+                self._revise(job, choice["revise"])  # Kept even if the activity below fails.
             refs = []
             if action == "rest":
                 pass  # No forced episode, journal or no-change record.
