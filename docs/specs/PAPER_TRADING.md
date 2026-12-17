@@ -119,3 +119,9 @@ Checked against `main` at `c9c6d0a`. These are things the engine will meet in th
   results and open cost. Unknown stays unknown: a missing fill leaves the balance marked uncertain, not guessed.
 - **Checked and true as written:** long calls and puts only with limit orders (`validation.py:79-81`); the 30-minute
   quote limit (`core/market/options.py:31`); the pilot limits to lift (`lifecycle.py:24`, `:122`, `:129`).
+
+How phase 1 met these points:
+- Cash is worked out each time in `PaperDesk._ledger`: $10,000, minus buy fills × 100, plus sell fills × 100, plus
+  expiry settlements, minus the full cost of any order not yet confirmed. It never reads `cost_basis`.
+- Expiry has its own append-only `paper_settlements` record, which closes the position at intrinsic value, including 0.
+- A reopen after a full close reuses the one position row (tested). Phase 4 still needs realized results per close.
