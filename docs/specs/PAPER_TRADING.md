@@ -96,3 +96,24 @@ agent's own plan between wakes, forum discussion of trades, and council mode.
 - **Limits: decided.** None beyond the cash in the account. No caps on trade size, open positions or
   money at risk (owner, 2026-12-17).
 - **The real broker for phase 5: open.** This can wait until phases 1 to 4 run.
+
+## Points found in the code for phase 1 (Claude's review, 2026-12-17; suggestions, not decisions)
+
+Checked against `main` at `c9c6d0a`. These are things the engine will meet in the existing lineage code.
+
+- **Stored cost is per share.** `lineage_positions.cost_basis` adds `price × contracts` without the 100
+  (`core/trading/lineage/projections.py:132`), while realized gain or loss does multiply by 100 (line 137). So the
+  "money at risk per account" check must multiply the stored cost by 100, the same way the per-trade cost does above.
+  A test that pins one open contract at $2.50 to $250 at risk would catch a slip.
+- **A worthless expiry cannot be a fill today.** Fill prices must be positive (`decimal_string`, `validation.py:34`;
+  `mock_broker.py:50`), and a sell fill below its limit is refused (`projections.py:47-50`). A position that expires
+  out of the money settles at 0, so expiry needs its own recorded path (for example a settlement record that closes
+  the position at 0 and is labelled simulated), not a pretend close order.
+- **One position row per agent and contract.** `UNIQUE(agent_id,symbol)` (`schema.py:33`) and the row keeps a
+  running total of realized gain or loss, including across a reopen. Phase 4's weekly results per agent need either a
+  replay of the fills in order, or the realized amount written on each closing fill when it is applied.
+- **No cash record yet.** Nothing in `core/trading/` holds the $10,000 per agent. The account limits need a balance:
+  either a small append-only account ledger, or a balance worked out each time from the starting amount, realized
+  results and open cost. Unknown stays unknown: a missing fill leaves the balance marked uncertain, not guessed.
+- **Checked and true as written:** long calls and puts only with limit orders (`validation.py:79-81`); the 30-minute
+  quote limit (`core/market/options.py:31`); the pilot limits to lift (`lifecycle.py:24`, `:122`, `:129`).
