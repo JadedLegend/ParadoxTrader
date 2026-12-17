@@ -1,9 +1,11 @@
+import { useSearchParams } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { IS_PREVIEW, IS_PRIVATE_HOST, getRehearsalRuns, getRehearsalRun, getRehearsalJobs, getRehearsalRequests, getRehearsalRecord, getRehearsalDecision } from '../api'
 import { REHEARSAL_AGENTS, isOwnerWake } from '../rehearsal/contracts'
 import { projectDecisionMetadata } from '../rehearsal/client'
 import { dollars, elapsed, label, text } from '../rehearsal/format'
 import { RunSpend, RUN_SPEND_NOTE } from '../rehearsal/RunSpend'
+import { entryLabel, runLabel } from '../rehearsal/entryLabels'
 import type { RehearsalAgentId, RehearsalDecisionResponse, RehearsalJob, RehearsalRecordRef, RehearsalRecordResponse, RehearsalRequestsResponse, RehearsalRun, RehearsalRunsResponse } from '../rehearsal/contracts'
 
 type ReadState<T> = { key: string; data: T | null; loading: boolean; error: boolean }
@@ -11,23 +13,31 @@ const empty = <T,>(): ReadState<T> => ({ key: '', data: null, loading: false, er
 const LIMIT = 50
 const RUN_LIMIT = 20
 const MAX_OFFSET = 1_000_000
+function jobLabel(job: RehearsalJob) {
+  const model = job.response_model || (job.requested_model && `Requested ${job.requested_model}`)
+  return entryLabel({ agent: job.agent_id, model, at: job.updated_at })
+}
+
 function PrivateRecord({ value }: { value: RehearsalRecordResponse }) {
   const record = value.record
   return <article className="card rehearsal-private-record">
-    <h3>{label(value.agent_id)} · {label(value.kind)} #{value.id}</h3>
+    <h3>{entryLabel({ agent: value.agent_id })} · {label(value.kind)}</h3>
     {'inquiry' in record ? <>
       <h4>{text(record.inquiry.title, 500)}</h4><p>Inquiry state: {label(record.inquiry.state)}</p>
-      {record.entries.length === 0 ? <p>No inquiry notes recorded.</p> : record.entries.slice(0, 100).map(entry => <div className="rehearsal-record-entry" key={entry.entry_id}><strong>{label(entry.kind)}</strong><p>{text(entry.content, 12000)}</p><p className="rehearsal-meta">{entry.created_at} · {label(entry.source)}</p></div>)}
+      {record.entries.length === 0 ? <p>No inquiry notes recorded.</p> : record.entries.slice(0, 100).map(entry => <div className="rehearsal-record-entry" key={entry.entry_id}><strong>{label(entry.kind)}</strong><p>{text(entry.content, 12000)}</p><p className="rehearsal-meta">{entryLabel({ at: entry.created_at })} · {label(entry.source)}</p></div>)}
       {record.truncated && <p>Inquiry history is truncated.</p>}
     </> : 'text' in record ? <><p className="rehearsal-meta">{text(record.locator, 500)}</p><p>{text(record.text, 4000)}</p>{record.truncated && <p>Source excerpt is truncated.</p>}</> : <>
-      {record.title && <h4>{text(record.title, 500)}</h4>}<p>{text(record.content, 12000)}</p><p className="rehearsal-meta">{record.created_at}</p>{record.truncated && <p>Private record is truncated.</p>}
+      {record.title && <h4>{text(record.title, 500)}</h4>}<p>{text(record.content, 12000)}</p><p className="rehearsal-meta">{entryLabel({ at: record.created_at })}</p>{record.truncated && <p>Private record is truncated.</p>}
     </>}
   </article>
 }
 
 export default function Rehearsal() {
+  const [params] = useSearchParams()
+  const linkedRun = useRef(params.get('run'))
   const [runId, setRunId] = useState<string | null>(null)
-  const [agentId, setAgentId] = useState<RehearsalAgentId>('tempest')
+  const [agentId, setAgentId] = useState<RehearsalAgentId>(() => REHEARSAL_AGENTS.find(agent => agent.id === params.get('agent'))?.id ?? 'tempest')
+  const [roundSearch, setRoundSearch] = useState('')
   const [selected, setSelected] = useState<RehearsalRecordRef | null>(null)
   const [selectedWake, setSelectedWake] = useState<string | null>(null)
   const [runOffset, setRunOffset] = useState(0)
@@ -51,7 +61,12 @@ export default function Rehearsal() {
     let cancelled = false
     setListState({ key: listKey, data: null, loading: true, error: false })
     getRehearsalRuns(RUN_LIMIT, runOffset).then(data => {
-      if (!cancelled) { setListState({ key: listKey, data, loading: false, error: false }); setRunId(current => current && data.runs.some(run => run.run_id === current) ? current : data.runs[0]?.run_id ?? null) }
+      if (!cancelled) {
+        const requested = linkedRun.current
+        linkedRun.current = null
+        setListState({ key: listKey, data, loading: false, error: false })
+        setRunId(current => data.runs.find(run => run.run_id === (current ?? requested))?.run_id ?? data.runs[0]?.run_id ?? null)
+      }
     }).catch(() => { if (!cancelled) setListState({ key: listKey, data: null, loading: false, error: true }) })
     return () => { cancelled = true }
   }, [listKey, runOffset])
@@ -117,6 +132,7 @@ export default function Rehearsal() {
     setSelected(null)
     setSelectedWake(null)
     setRequestOffset(0)
+    setRoundSearch('')
     setRecordState(empty())
     setDecisionState(empty())
   }
@@ -127,7 +143,18 @@ export default function Rehearsal() {
   const decision = selectedWake && decisionState.key === decisionKey && !decisionState.error ? decisionState.data : null
   const run = detail?.run
   const ownerJobs = detail?.jobs.filter(job => job.agent_id === agentId) ?? []
-  const refs = ownerJobs.flatMap(job => job.record_refs).filter((ref, index, values) => values.findIndex(candidate => candidate.kind === ref.kind && String(candidate.id) === String(ref.id)) === index)
+  const search = roundSearch.trim().toLowerCase()
+  const matchingJobs = ownerJobs.filter(job => {
+    const action = job.action ? label(job.action) : 'Choice unavailable'
+    return `Round ${job.round} ${action} ${label(job.status)}`.toLowerCase().includes(search)
+  })
+  const refs = new Map<string, { ref: RehearsalRecordRef; job: RehearsalJob }>()
+  for (const job of ownerJobs) {
+    for (const ref of job.record_refs) {
+      const key = `${ref.kind}|${ref.id}`
+      if (!refs.has(key)) refs.set(key, { ref, job })
+    }
+  }
   const refresh = () => { clearSelection(); setRetry(value => value + 1) }
 
   return <div className="rehearsal-page">
@@ -137,7 +164,7 @@ export default function Rehearsal() {
       <p>CLI owns prepare, start, stop and resume. No launch controls are available here; inspect when useful, not continuously.</p>
     </div>
     <div className="rehearsal-toolbar"><label htmlFor="rehearsal-run">Run</label><select id="rehearsal-run" className="select" value={runId ?? ''} onChange={event => { clearSelection(); setRunId(event.target.value || null) }} disabled={!list?.runs.length}>
-      {!list?.runs.length && <option value="">No run selected</option>}{list?.runs.map(value => <option key={value.run_id} value={value.run_id}>{value.run_id.slice(0, 8)} · {label(value.status)} · {value.mode}</option>)}
+      {!list?.runs.length && <option value="">No run selected</option>}{list?.runs.map(value => <option key={value.run_id} value={value.run_id}>{runLabel(value)}</option>)}
     </select><button type="button" className="btn btn-ghost" onClick={refresh}>Refresh reads</button></div>
     {(listState.key !== listKey || listState.loading) && <p role="status">Loading runs…</p>}
     {listState.key === listKey && listState.error && <p role="alert" className="error-msg">Run list unavailable. A failed read is not an empty run list.</p>}
@@ -149,26 +176,32 @@ export default function Rehearsal() {
     {runId && runState.key === runKey && runState.error && <p role="alert" className="error-msg">Run metadata unavailable. Completion and spend are not inferred.</p>}
     {run && <>
       <section className="card rehearsal-summary" aria-label="Run limits and accounting"><h2>{label(run.status)} · {run.mode === 'offline' ? 'Offline execution' : 'Real-mode manifest'}</h2>
-        <p className="rehearsal-meta">{run.run_id} · Created {run.created_at}<br />Started: {run.started_at ?? 'Not started'} · Ended: {run.ended_at ?? 'Not ended'} · Stop requested: {run.stop_requested ? 'Yes' : 'No'}</p>
+      <p className="rehearsal-meta">{runLabel(run)}<br />Started: {run.started_at ?? 'Not started'} · Ended: {run.ended_at ?? 'Not ended'} · Stop requested: {run.stop_requested ? 'Yes' : 'No'}</p>
         <dl className="rehearsal-metrics"><RunSpend run={run} /></dl>
         <p className="rehearsal-meta">{RUN_SPEND_NOTE}</p>
         <p>{run.limits.wakes_per_agent} wakes/member · concurrency ≤ {run.limits.max_parallelism} · input ≤ {run.limits.max_input_bytes} UTF-8 bytes · output ≤ {run.limits.max_output_tokens} tokens/request · request timeout {run.limits.request_timeout_seconds}s · admission window {run.limits.max_runtime_seconds}s</p>
         <p className="rehearsal-meta">Admissions include pre-dispatch not-sent reservations; they are not a count of HTTP attempts. The admission window is not an absolute runtime or invoice cap.</p>
-        <p className="rehearsal-meta">Frozen limits are configured ceilings, not proof of upstream enforcement or an absolute invoice guarantee. Capabilities: {run.capabilities.join(', ')}. No trading, forum, peer messages or market evidence.</p>
+        <p className="rehearsal-meta">Frozen limits are configured ceilings, not proof of upstream enforcement or an absolute invoice guarantee. Capabilities: {run.capabilities.join(', ')}. Agents can record forecasts when quotes are available. Forecasts place no orders.</p>
       </section>
       <section className="card rehearsal-progress" aria-label="Seven-agent progress"><h2 className="card-title">Seven-agent progress</h2><p>Different models, rest and no change are legitimate outcomes. No personality grading or compulsory journal.</p>
-        <div className="rehearsal-table-wrap" role="region" aria-label="Member progress table" tabIndex={0}><table className="rehearsal-table"><thead><tr><th>Member / assigned model</th><th>Pending</th><th>Completed</th><th>Failed</th><th>Stopped</th><th>Uncertain</th><th>Recorded actions</th></tr></thead><tbody>{REHEARSAL_AGENTS.map(agent => {
+        <div className="rehearsal-table-wrap" role="region" aria-label="Member progress table" tabIndex={0}><table className="rehearsal-table"><thead><tr><th>Member / assigned model</th><th>Pending</th><th>Completed</th><th>Failed</th><th>Stopped</th><th>Uncertain</th></tr></thead><tbody>{REHEARSAL_AGENTS.map(agent => {
           const progress = run.agents.find(item => item.agent_id === agent.id)
-          const jobs = detail!.jobs.filter(job => job.agent_id === agent.id)
-          return <tr key={agent.id}><th scope="row"><button type="button" className="btn btn-ghost" aria-pressed={agentId === agent.id} onClick={() => { clearSelection(); setAgentId(agent.id) }}>{agent.name}</button><div className="rehearsal-meta">{text(run.agent_models[agent.id], 200) || 'Unavailable'}</div></th>{(['pending', 'completed', 'failed', 'stopped', 'uncertain'] as const).map(status => <td key={status}>{progress?.[status] ?? 'Unavailable'}</td>)}<td>{jobs.length ? jobs.map(job => <div key={job.wake_id}>Round {job.round}: {job.action ? label(job.action) : 'Choice not recorded'} · <span className={`rehearsal-status rehearsal-status-${job.status}`}>{label(job.status)}</span></div>) : 'Jobs unavailable'}</td></tr>
+          return <tr key={agent.id}><th scope="row"><button type="button" className="btn btn-ghost" aria-pressed={agentId === agent.id} onClick={() => { clearSelection(); setAgentId(agent.id) }}>{agent.name}</button><div className="rehearsal-meta">{text(run.agent_models[agent.id], 200) || 'Unavailable'}</div></th>{(['pending', 'completed', 'failed', 'stopped', 'uncertain'] as const).map(status => <td key={status}>{progress?.[status] ?? 'Unavailable'}</td>)}</tr>
         })}</tbody></table></div>
       </section>
       <section className="card rehearsal-owner" aria-label="Selected-owner inspection"><div className="rehearsal-toolbar"><h2 className="card-title">Selected-owner inspection</h2><label htmlFor="rehearsal-owner">Owner</label><select id="rehearsal-owner" className="select" value={agentId} onChange={event => { clearSelection(); setAgentId(event.target.value as RehearsalAgentId) }}>{REHEARSAL_AGENTS.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></div>
         <p>Private records are separate from operational metadata. Only {label(agentId)}’s linked records are available.</p>
-        {ownerJobs.map(job => {
+        <div className="rehearsal-toolbar">
+          <label htmlFor="rehearsal-round-search">Search rounds</label>
+          <input id="rehearsal-round-search" className="select" type="search" value={roundSearch} onChange={event => setRoundSearch(event.target.value)} placeholder="Round, action or status" />
+        </div>
+        {ownerJobs.length === 0 && <p>No rounds recorded for this owner.</p>}
+        {ownerJobs.length > 0 && matchingJobs.length === 0 && <p>No rounds match the search.</p>}
+        {matchingJobs.map(job => {
           const context = projectDecisionMetadata(job.decision_context)
           return <article key={job.wake_id} aria-label={`Round ${job.round} decision`}>
-            <h3>Round {job.round} · {job.wake_id}</h3>
+            <details>
+            <summary title={job.wake_id}>Round {job.round} · {job.action ? label(job.action) : 'Choice unavailable'} · {label(job.status)} · {entryLabel({ at: job.updated_at })}</summary>
             <p>Selected action: {job.action ? label(job.action) : 'Not recorded'}{job.journal_mode ? ` (${label(job.journal_mode)})` : ''}{job.channels?.length ? ` · Destinations: ${job.channels.join(', ')}` : ''} · Selection provenance: {job.selection_origin === 'model' ? 'Model choice' : job.selection_origin === 'none' ? 'No committed model choice' : 'Unknown (older record)'} · Actual status: {label(job.status)}</p>
             <p className="rehearsal-meta">Requested {text(job.requested_model, 200) || 'Unavailable'} · Returned {text(job.response_model, 200) || 'Unavailable'} · Provider {text(job.provider, 100) || 'Unavailable'} · Latency {elapsed(job.duration_ms)}{job.failure_code ? ` · ${text(job.failure_code, 100)}` : ''}</p>
             {context ? <>
@@ -179,6 +212,7 @@ export default function Rehearsal() {
               <p className="rehearsal-meta">Catalog model {context.model.requested_model} · context length {context.model.context_length} · completion ceiling {context.model.max_completion_tokens} · source {context.model.catalog_source ?? 'Unknown'} · Continuity: {label(context.continuity.status)}{context.continuity.truncated ? ' · truncated' : ''} ({context.continuity.chars} characters).</p>
             </> : <p>Decision context unavailable for this older or missing record. Offers are unknown, not reconstructed.</p>}
             <button type="button" className="btn btn-ghost" onClick={() => { selectionGeneration.current += 1; setGeneration(selectionGeneration.current); setSelected(null); setRecordState(empty()); setSelectedWake(job.wake_id); setDecisionState(empty()) }}>Read decision context · round {job.round}</button>
+            </details>
           </article>
         })}
         {selectedWake && (decisionState.key !== decisionKey || decisionState.loading) && <p role="status">Loading decision context…</p>}
@@ -190,7 +224,7 @@ export default function Rehearsal() {
         {requests && <><p className="rehearsal-meta">Showing {requests.events.length} of {requests.total} selected-owner requests · limit {requests.limit} · offset {requests.offset}. Costs on this page are not the complete run total.</p>
           {requests.events.length === 0 ? <p>No requests recorded on this owner page.</p> : <div className="rehearsal-table-wrap" role="region" aria-label="Request telemetry table" tabIndex={0}><table className="rehearsal-table"><thead><tr><th>Activity / outcome</th><th>Requested → returned model</th><th>Provider / latency</th><th>Cost coverage</th></tr></thead><tbody>{requests.events.map(event => <tr key={event.request_id}><td>{label(event.activity)} · {label(event.outcome)}{event.failure_code && <div>{text(event.failure_code, 100)}</div>}</td><td>{text(event.requested_model ?? event.model, 200) || 'Unavailable'}<br />→ {text(event.response_model, 200) || 'Unavailable'}</td><td>{text(event.provider, 100) || 'Unavailable'}<br />{elapsed(event.duration_ms)}</td><td>Reserved {dollars(event.reserved_usd)}<br />{event.usage?.cost_status ? label(event.usage.cost_status) : 'Unknown'}: {dollars(event.usage?.reported_cost_usd ?? event.usage?.estimated_cost_usd ?? event.usage?.cost_usd)}<div className="rehearsal-meta">Input tokens {event.usage?.input_tokens ?? event.usage?.prompt_tokens ?? 'Unavailable'} · Output {event.usage?.output_tokens ?? event.usage?.completion_tokens ?? 'Unavailable'}</div></td></tr>)}</tbody></table></div>}
           <div className="rehearsal-toolbar" aria-label="Request pagination"><button type="button" className="btn btn-ghost" disabled={requests.offset === 0} onClick={() => setRequestOffset(Math.max(0, requestOffset - LIMIT))}>Previous requests</button><button type="button" className="btn btn-ghost" disabled={requests.offset + LIMIT >= requests.total || requests.offset > MAX_OFFSET - LIMIT} onClick={() => setRequestOffset(requestOffset + LIMIT)}>Next requests</button></div></>}
-        <h3>Optional private records</h3>{refs.length === 0 ? <p>No linked private records. A journal or inquiry is not required.</p> : <div className="rehearsal-record-links">{refs.map(ref => <button type="button" className="btn btn-ghost" key={`${ref.kind}|${ref.id}`} onClick={() => { selectionGeneration.current += 1; setGeneration(selectionGeneration.current); setSelectedWake(null); setDecisionState(empty()); setSelected(ref); setRecordState(empty()) }}>Read {ref.kind} #{ref.id}</button>)}</div>}
+        <h3>Optional private records</h3>{refs.size === 0 ? <p>No linked private records. A journal or inquiry is not required.</p> : <div className="rehearsal-record-links">{[...refs.values()].map(({ ref, job }) => <button type="button" title={String(ref.id)} className="btn btn-ghost" key={`${ref.kind}|${ref.id}`} onClick={() => { selectionGeneration.current += 1; setGeneration(selectionGeneration.current); setSelectedWake(null); setDecisionState(empty()); setSelected(ref); setRecordState(empty()) }}>Read {ref.kind} · {jobLabel(job)}</button>)}</div>}
         {selected && (recordState.key !== recordKey || recordState.loading) && <p role="status">Loading private record…</p>}
         {selected && recordState.key === recordKey && recordState.error && <p role="alert" className="error-msg">Private record unavailable or outside selected owner. No empty record inferred.</p>}
         {record && <PrivateRecord value={record} />}

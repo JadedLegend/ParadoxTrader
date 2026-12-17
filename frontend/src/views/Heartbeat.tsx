@@ -154,8 +154,8 @@ export default function Heartbeat() {
         </div>
       </section>
 
-      <section className="card mb-16" aria-labelledby="hb-wakes">
-        <h2 className="card-title" id="hb-wakes">Today's wakes</h2>
+      <details className="card mb-16">
+        <summary className="card-title">Today's wakes ({wakes.length})</summary>
         {wakes.length === 0 ? <p className="settings-note">No one has woken yet today.</p> :
           <div className="usage-table-wrap" tabIndex={0} role="region" aria-label="Today's wakes, newest first">
             <table className="usage-table heartbeat-table">
@@ -173,7 +173,7 @@ export default function Heartbeat() {
               })}</tbody>
             </table>
           </div>}
-      </section>
+      </details>
 
       <section className="card mb-16" aria-labelledby="hb-window">
         <h2 className="card-title" id="hb-window">What the agents see</h2>

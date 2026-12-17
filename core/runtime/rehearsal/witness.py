@@ -1,9 +1,12 @@
 """A mechanical factual witness, not a model, agent, or memory writer.
 
 Only witness.sqlite3 is writable. Readers never initialize files or schemas.
-Source words stay in separately attributed originals, never in these accounts.
+Owner visits may quote inquiry evidence and explicitly offered takeaways.
+Shared daily accounts use only activity metadata.
 """
+from collections import Counter
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -21,6 +24,203 @@ from .store import (OWNERS, CAPABILITIES, CHOICE_ACTIONS, JOURNAL_OPTIONS, LIMIT
 _LOCKS = {}
 _LOCKS_GUARD = RLock()
 _TERMINAL = {"completed", "failed", "stopped", "uncertain"}
+
+
+# Standalone rehearsals report each job. A scheduled visit can contain several.
+in_visit = ContextVar("in_visit", default=False)
+
+
+@contextmanager
+def scheduled_visit():
+    token = in_visit.set(True)
+    try:
+        yield
+    finally:
+        in_visit.reset(token)
+
+
+def _outcome(name, jobs):
+    """Distill observable results. An optional activity can succeed with no output."""
+    done = [job for job in jobs if job["status"] == "completed"]
+    active = [job for job in done if job["action"] != "rest"]
+    if not active:
+        return f"{name} chose rest." if done else ""
+    refs = Counter(ref["kind"] for job in active for ref in job["record_refs"])
+    searches = [job for job in active if job["action"] == "library"]
+    matches = len({ref["id"] for job in searches for ref in job["record_refs"] if ref["kind"] == "library"})
+    context = ""
+    if searches:
+        result = ("no recorded matches" if not matches else
+                  "one matching section" if matches == 1 else f"{matches} distinct matching sections")
+        context = f"{name}’s library search{'es' if len(searches) > 1 else ''} returned {result}."
+    results = []
+    if refs["call"]:
+        results.append("a forecast" if refs["call"] == 1 else f"{refs['call']} forecasts")
+    if refs["journal"]:
+        channels = {c for job in active if any(r["kind"] == "journal" for r in job["record_refs"])
+                    for c in job.get("channels", []) if c in ("trading", "idea", "orientation")}
+        note = "a journal entry" if refs["journal"] == 1 else f"{refs['journal']} journal entries"
+        if len(channels) == 1 and refs["journal"] == 1:
+            note += f" tagged {next(iter(channels))}"
+        results.append(note)
+    if refs["inquiry"]:
+        results.append("an inquiry" if refs["inquiry"] == 1 else f"{refs['inquiry']} inquiries")
+    if refs["episode"]:
+        kind = "reading note" if all(j["action"] == "library" for j in active) else "note"
+        results.append(f"a {kind}" if refs["episode"] == 1 else f"{refs['episode']} {kind}s")
+    if results:
+        saved = results[0] if len(results) == 1 else ", ".join(results[:-1]) + " and " + results[-1]
+        verb = "recorded" if refs["call"] or refs["inquiry"] else "saved"
+        outcome = f"{name} {verb} {saved}."
+        if any(j["action"] == "journal" and j.get("journal_mode") != "witness" and not j["record_refs"]
+               for j in active) and not refs["journal"]:
+            outcome = outcome[:-1] + " but left no new journal entry."
+        return (context + " " + outcome).strip()
+    if context:
+        return context[:-1] + " without a saved reading note."
+    elif refs["witness"]:
+        return f"{name} consulted earlier Witness accounts."
+    elif all(j.get("journal_mode") == "witness" for j in active):
+        return f"{name} requested earlier Witness accounts, but none were returned."
+    elif all(j["action"] == "journal" for j in active):
+        return f"{name} finished journaling without saving a new entry."
+    elif all(j["action"] == "inquire" for j in active):
+        return f"{name} completed the inquiry without a saved result."
+    else:
+        return f"{name} completed the activity without a saved result."
+
+
+def _short(value, limit=300):
+    text = " ".join(value.split()) if isinstance(value, str) else ""
+    return text if len(text) <= limit else text[:limit - 1].rsplit(" ", 1)[0] + "…"
+
+
+def visit_context(store, run_id, owner, jobs):
+    """Enrich only this visit's local job copies. Never read other agents or later entries."""
+    from .continuity import _read
+    for job in jobs:
+        if job["agent_id"] != owner or job["status"] != "completed":
+            continue
+        action = job["action"]
+        if action not in ("inquire", "library", "roam", "skill", "journal") or not job["record_refs"]:
+            continue
+        if job.get("journal_mode") == "witness":
+            continue
+        if action == "library":
+            # Only identify a document actually returned in this wake. A match
+            # alone is not evidence the agent learned or accepted anything.
+            section = next((ref["id"] for ref in job["record_refs"] if ref["kind"] == "library"), None)
+            if section:
+                for shelf in ("library.sqlite3", "library_research.sqlite3"):
+                    try:
+                        doc = _read(store, run_id, shelf, "SELECT d.title FROM library_sections s "
+                                    "JOIN library_documents d USING(document_id) WHERE s.section_id=?", (section,))
+                    except sqlite3.Error:
+                        continue
+                    if doc:
+                        job["source_title"] = _short(doc["title"], 150)
+                        break
+        with store._connection(run_id) as conn:
+            row = conn.execute("SELECT output FROM jobs WHERE wake_id=? AND agent_id=? "
+                               "AND action=? AND status='completed'", (job["wake_id"], owner, action)).fetchone()
+        if not row or not row[0]:
+            continue
+        if action != "inquire":
+            # No excerpting the private note. Only an explicit final line is offered.
+            last = row[0].strip().splitlines()[-1]
+            if last.startswith("Witness: ") and len(last) <= 309:
+                job["takeaway"] = _short(last[9:])
+            continue
+        ident = next((ref["id"] for ref in job["record_refs"] if ref["kind"] == "inquiry"), None)
+        if not ident:
+            continue
+        try:
+            command = json.loads(row[0])
+        except ValueError:
+            continue
+        if not isinstance(command, dict) or command.get("inquiry_id", ident) != ident:
+            continue
+        # The command is frozen at this move. Looking up the latest entry would
+        # attribute a subsequent visit's conclusion to this one on retry.
+        title = command.get("title")
+        if not title:
+            inquiry = _read(store, run_id, "trade_queue.sqlite3",
+                            "SELECT title FROM lineage_inquiries WHERE inquiry_id=? AND agent_id=?", (ident, owner))
+            title = inquiry and inquiry["title"]
+        evidence = {"id": ident, "title": _short(title, 200)}
+        operation = command.get("operation")
+        if operation == "start":
+            for field in ("observation", "interpretation"):
+                evidence[field] = _short(command.get(field))
+        elif operation in ("append", "review"):
+            field = "review" if operation == "review" else command.get("kind")
+            if field in ("observation", "interpretation", "review"):
+                evidence[field] = _short(command.get("content"))
+        elif operation == "state":
+            evidence["state"] = _short(command.get("state"), 20)
+        job["research"] = evidence
+
+
+def _distill(name, jobs):
+    threads = {}
+    notes = []
+    title_match = next((job["source_title"] for job in jobs if job.get("source_title")), None)
+    for job in jobs:
+        if job.get("takeaway") and job["takeaway"] not in notes:
+            notes.append(job["takeaway"])
+        evidence = job.get("research")
+        if evidence:
+            thread = threads.setdefault(evidence["id"], {})
+            for key, value in evidence.items():
+                if value:
+                    if key == "interpretation" and key in thread and thread[key] != value:
+                        thread.setdefault("earlier", thread[key])
+                    thread[key] = value
+    paragraphs = []
+    if title_match:
+        paragraphs.append(f'{name}’s search surfaced “{title_match}”.')
+    for thread in threads.values():
+        title = thread.get("title")
+        text = f"{name} explored “{title}”." if title else f"{name} revisited an inquiry."
+        if thread.get("observation"):
+            text += f' The recorded observation was “{thread["observation"]}”.'
+        if thread.get("earlier"):
+            text += f' {name}’s reading shifted from “{thread["earlier"]}” to “{thread["interpretation"]}”.'
+        elif thread.get("interpretation"):
+            text += f' {name}’s interpretation was “{thread["interpretation"]}”.'
+        if thread.get("review"):
+            text += f' On review, {name} wrote “{thread["review"]}”.'
+        if thread.get("state"):
+            text += f' The inquiry was left {thread["state"]}.'
+        elif not any(thread.get(k) for k in ("interpretation", "review")):
+            text += " No conclusion was recorded in this wake."
+        paragraphs.append(text)
+    if notes:
+        paragraphs.append(f'{name} summed it up as “{notes[-1]}”.')
+    elif title_match and not threads:
+        paragraphs.append("No takeaway was shared with the Witness.")
+    return " ".join(paragraphs).replace(".”.", ".”").replace("?”.", "?”").replace("!”.", "!”")
+
+
+def _visit_summary(name, jobs):
+    outcome = _distill(name, jobs)
+    if not outcome:
+        outcome = _outcome(name, jobs)
+    elif any(ref["kind"] == "call" for job in jobs for ref in job["record_refs"]):
+        outcome += f" {name} also recorded a forecast."
+    last = jobs[-1]
+    if last["status"] == "completed":
+        return outcome
+    stage = {"journal": "journaling", "library": "the library search", "inquire": "the inquiry",
+             "call": "recording a forecast", "roam": "exploration"}.get(last["action"], "the next choice" if outcome else "the initial choice")
+    problem = {"output_truncated": "the model response was cut short",
+               "http_rejected": "the provider rejected the request",
+               "invalid_journal_sources": "the selected notes could not be used"}.get(last.get("failure_code"))
+    if not problem:
+        problem = {"uncertain": "the outcome remains uncertain", "stopped": "the wake was stopped"}.get(
+            last["status"], "the step failed")
+    prefix = outcome or f"{name}’s wake ended without a confirmed result."
+    return f"{prefix} During {stage}, {problem}."
 
 
 def _dump(value):
@@ -283,8 +483,56 @@ class WitnessStore:
                 or any(ord(c) < 32 for c in operation_key)):
             raise RehearsalError("invalid witness operation key")
         facts = _facts(snapshot, scope)
-        digest = hashlib.sha256(_dump(facts).encode("utf-8")).hexdigest()
         content, refs = _render(facts)
+        return self._append(scope, operation_key, facts, content, refs)
+
+    def record_visit(self, run_id, slot, jobs):
+        """Only this visit's public actions and links belong in the account."""
+        owner = slot["agent_id"]
+        if owner not in OWNERS or not jobs or any(job["agent_id"] != owner for job in jobs):
+            raise RehearsalError("invalid visit owner")
+        refs = [{"kind": "run", "id": run_id}]
+        moves = []
+        for job in jobs:
+            refs.append({"kind": "wake", "id": job["wake_id"], "agent_id": owner})
+            for ref in json.loads(_refs(job["record_refs"])):
+                refs.append({**ref, "agent_id": owner, "wake_id": job["wake_id"]})
+            moves.append({key: job.get(key) for key in
+                          ("wake_id", "action", "journal_mode", "channels", "status", "failure_code",
+                           "requested_model", "response_model", "updated_at", "takeaway", "research", "source_title")})
+        facts = {"run_id": run_id, "scheduled_at": slot["scheduled_at"], "moves": moves}
+        content = _visit_summary(owner.replace("_", " ").title(), jobs)
+        return self._append(owner, "visit:" + slot["slot_key"], facts, content, refs)
+
+    def record_day(self, day, runs, slots, jobs):
+        """A steward-only journal, covering all segments of one local day."""
+        visits = [slot for slot in slots if slot["outcome"] == "woke"]
+        lines = [f"Daily journal · {day}"]
+        totals = Counter(slot["agent_id"] for slot in visits)
+        for owner in OWNERS:
+            if not totals[owner]:
+                continue
+            name = owner.replace("_", " ").title()
+            activity = _outcome(name, [job for job in jobs if job["agent_id"] == owner])
+            count = totals[owner]
+            if activity:
+                visits_text = "one visit" if count == 1 else f"{count} visits"
+                lines.append(f"{activity} ({visits_text})")
+            else:
+                lines.append(f"{name} had {count} visit{'s' if count != 1 else ''} with no completed moves.")
+        issues = Counter(slot["wake_status"] or "unknown" for slot in visits if slot["wake_status"] != "completed")
+        skipped = Counter(slot["outcome"] for slot in slots if slot["outcome"] != "woke")
+        for title, counts in (("Visits needing attention", issues), ("Scheduled visits skipped", skipped)):
+            if counts:
+                lines.append(title + " · " + ", ".join(f"{n} {key.replace('_', ' ')}"
+                                                       for key, n in sorted(counts.items())) + ".")
+        refs = [{"kind": "run", "id": run} for run in runs]
+        facts = {"day": day, "runs": runs, "visits": dict(totals), "issues": dict(issues),
+                 "skipped": dict(skipped)}
+        return self._append("steward", "day:" + day, facts, "\n".join(lines), refs)
+
+    def _append(self, scope, operation_key, facts, content, refs):
+        digest = hashlib.sha256(_dump(facts).encode("utf-8")).hexdigest()
         with self._writer_lock, self._connection(write=True) as conn:
             prior = conn.execute("SELECT id,scope,content,source_refs,source_digest,created_at,source_facts FROM accounts WHERE operation_key=? LIMIT 1", (operation_key,)).fetchone()
             if prior is not None:

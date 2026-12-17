@@ -141,8 +141,8 @@ class CallWakeTests(BlockedNetwork):
         self.assertEqual([(c["symbol"], c["entry_price"]) for c in calls], [("SPY", "505")])
         self.assertEqual(job["record_refs"], [{"kind": "call", "id": calls[0]["call_id"]}])
         [account] = WitnessStore(store.safe_run_file(run_id, "witness.sqlite3")).list_accounts("tempest")["accounts"]
-        self.assertIn("Call offered beside the market window on 1 wakes.", account["content"])
-        self.assertIn("Recorded menu: rest, journal, inquire, library, roam.", account["content"])
+        self.assertIn("recorded a forecast", account["content"])
+        self.assertIn(calls[0]["call_id"], [ref["id"] for ref in account["source_refs"]])
         self.assertNotIn(CALL["reason"], account["content"])  # The witness never sees the reason.
 
         while len(choices) < 2 and clock[0].minute < 40:  # Tick on to Tempest's next own slot.

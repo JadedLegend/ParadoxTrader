@@ -45,24 +45,17 @@ beforeEach(() => {
 const show = () => render(<MemoryRouter><Agents /></MemoryRouter>)
 
 describe('Agents on the private host', () => {
-  it('shows the seven members of the newest recorded run with their rounds', async () => {
+  it('shows the seven members of the newest recorded run with links to session details', async () => {
     show()
     expect(screen.getByRole('heading', { level: 1, name: 'Agents' })).toBeTruthy()
-    expect(screen.getByText('The seven members in the latest recorded session')).toBeTruthy()
+    expect(screen.getByText('Council members and assigned models')).toBeTruthy()
     expect(screen.getByRole('status').textContent).toMatch(/Loading/)
     const tempest = await screen.findByRole('article', { name: 'Tempest' })
     expect(screen.getAllByRole('article')).toHaveLength(7)
     expect(within(tempest).getByText('Assigned model: mock/exact-tempest')).toBeTruthy()
-    const rounds = within(tempest).getAllByRole('listitem')
-    expect(rounds).toHaveLength(2)
-    expect(rounds[0].textContent).toContain('Round 1: Journal (Note · Trading, Idea)')
-    expect(rounds[0].textContent).toContain('Status: Completed')
-    expect(rounds[0].textContent).toContain('Selection: Model choice')
-    expect(rounds[0].textContent).toContain('2 linked private records')
-    expect(rounds[1].textContent).toContain('0 linked private records')
-    expect(within(screen.getByRole('article', { name: 'Siren' })).getAllByRole('listitem')[0].textContent).toContain('No committed model choice')
-    expect(within(screen.getByRole('article', { name: 'Oracle' })).getAllByRole('listitem')[0].textContent).toContain('Unknown (older record)')
-    expect(within(tempest).getByRole('link', { name: "Read Tempest's journals" }).getAttribute('href')).toBe('/journals')
+    expect(within(tempest).queryByRole('listitem')).toBeNull()
+    expect(within(tempest).getByRole('link', { name: "Open Tempest's session details" }).getAttribute('href')).toBe(`/rehearsal?agent=tempest&run=${ID}`)
+    expect(within(tempest).getByRole('link', { name: 'Read journals' }).getAttribute('href')).toBe(`/journals?agent=tempest&run=${ID}`)
     expect(screen.getByRole('link', { name: 'Session details' }).getAttribute('href')).toBe('/rehearsal')
     expect(screen.getByRole('note').textContent).toMatch(/not served on this host/)
     expect(getAgents).not.toHaveBeenCalled()
@@ -98,7 +91,7 @@ describe('Agents on the private host', () => {
   })
 
   it('reports a failed run detail read without inventing members', async () => {
-    vi.mocked(getRehearsalJobs).mockRejectedValue(new Error('down'))
+    vi.mocked(getRehearsalRun).mockRejectedValue(new Error('down'))
     show()
     expect((await screen.findByRole('alert')).textContent).toMatch(/Run details unavailable/)
     expect(screen.queryByRole('article')).toBeNull()

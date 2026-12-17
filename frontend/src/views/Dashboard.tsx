@@ -1,7 +1,7 @@
+import { entryLabel, runLabel } from '../rehearsal/entryLabels'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { IS_PREVIEW, IS_PRIVATE_HOST, getStatus, getSnapshot, getAnnouncements, getConfig, setPhase, initSystem, wakeAgent } from '../api'
-import { AgentPanels } from '../rehearsal/AgentPanels'
 import { label } from '../rehearsal/format'
 import { RunSpend, RUN_SPEND_NOTE } from '../rehearsal/RunSpend'
 import { useRecordedRun } from '../rehearsal/useRecordedRun'
@@ -46,14 +46,14 @@ function PrivateDashboard() {
   return (
     <div>
       <header className="page-header"><h1 className="page-title">Dashboard</h1><p className="page-sub">Latest recorded session on this server</p></header>
-      <p className="notice" role="note">Session records here are read only. Market data, phase controls and wakes are not part of this host.</p>
       <div className="rehearsal-toolbar">
         {runs && runs.runs.length > 1 && <><label htmlFor="dashboard-run">Run</label><select id="dashboard-run" className="select" value={runId ?? ''} onChange={event => selectRun(event.target.value || null)}>
-          {runs.runs.map(value => <option key={value.run_id} value={value.run_id}>{value.run_id.slice(0, 8)} · {label(value.status)} · {value.mode}</option>)}
+          {runs.runs.map(value => <option key={value.run_id} value={value.run_id}>{runLabel(value)}</option>)}
         </select></>}
         <button type="button" className="btn btn-ghost" onClick={refresh}>Refresh reads</button>
         <Link className="btn btn-ghost" to="/rehearsal">Open session details</Link>
-        <Link className="btn btn-ghost" to="/journals">Read journals</Link>
+        <Link className="btn btn-ghost" to="/journals?witness=steward">Evening journal</Link>
+        <Link className="btn btn-ghost" to="/heartbeat">Open heartbeat</Link>
       </div>
       {runsLoading && <p role="status">Loading runs…</p>}
       {runsError && <p role="alert" className="error-msg">Run list unavailable. A failed read is not an empty run list.</p>}
@@ -63,15 +63,11 @@ function PrivateDashboard() {
       {run && detail && <>
         <section className="card mb-16" aria-label="Latest run summary">
           <h2 className="card-title">{label(run.status)} · {run.mode === 'offline' ? 'Offline execution' : 'Real-mode manifest'}</h2>
-          <p className="rehearsal-meta">{run.run_id} · Created {run.created_at} · Ended: {run.ended_at ?? 'Not ended'}</p>
+          <p className="rehearsal-meta">Started {entryLabel({ at: run.started_at ?? run.created_at })}{run.ended_at && <> · Ended {entryLabel({ at: run.ended_at })}</>}</p>
           <dl className="rehearsal-metrics">
             <RunSpend run={run} />
           </dl>
           <p className="rehearsal-meta">{RUN_SPEND_NOTE}</p>
-        </section>
-        <section className="card" aria-label="Seven agents">
-          <h2 className="card-title">Seven agents</h2>
-          <AgentPanels run={run} jobs={detail.jobs} />
         </section>
       </>}
     </div>
@@ -175,6 +171,7 @@ function FullDashboard() {
         <div><div className="page-title">Dashboard</div><div className="page-sub">System overview and controls</div></div>
         <div className="flex gap-8">
           <button className="btn btn-ghost" disabled={IS_PREVIEW || acting} onClick={handleInit}>Initialize System</button>
+          <Link className="btn btn-ghost" to="/journals?witness=steward">Evening journal</Link>
           <button className="btn btn-primary" onClick={load}>Refresh</button>
         </div>
       </div>

@@ -41,46 +41,26 @@ beforeEach(() => {
 })
 
 describe('private-host dashboard', () => {
-  it('summarises the newest recorded run and all seven agents', async () => {
+  it('summarises the newest recorded run and links to detail', async () => {
     renderPage()
     expect(screen.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeTruthy()
     expect(screen.getByText('Latest recorded session on this server')).toBeTruthy()
     expect(screen.getByRole('status').textContent).toMatch(/Loading/)
     const summary = await screen.findByRole('region', { name: 'Latest run summary' })
     expect(within(summary).getByText('Partial · Offline execution')).toBeTruthy()
-    expect(within(summary).getByText(/Ended: 2026-11-12T00:15:00Z/)).toBeTruthy()
+    expect(within(summary).getByText(/Ended Nov 11, 2026, 7:15:00 PM EST/)).toBeTruthy()
     expect(within(summary).getByText('7')).toBeTruthy()
     expect(within(summary).getByText('$1.00')).toBeTruthy()
     expect(summary.textContent).not.toContain('$0.10')  // A set-aside is never shown as spending.
     expect(within(summary).getByText('Unavailable')).toBeTruthy()
     expect(within(summary).getByText('3')).toBeTruthy()
-    const panels = within(screen.getByRole('region', { name: 'Seven agents' })).getAllByRole('group')
-    expect(panels.map(panel => panel.getAttribute('aria-label'))).toEqual(REHEARSAL_AGENTS.map(agent => agent.name))
-    panels.forEach((panel, index) => {
-      expect((panel as HTMLDetailsElement).open).toBe(false)
-      expect(within(panel).getByText(`mock/exact-${REHEARSAL_AGENTS[index].id}`)).toBeTruthy()
-    })
+    expect(screen.queryByRole('region', { name: 'Seven agents' })).toBeNull()
     expect(screen.getByRole('link', { name: 'Open session details' }).getAttribute('href')).toBe('/rehearsal')
-    expect(screen.getByRole('link', { name: 'Read journals' }).getAttribute('href')).toBe('/journals')
-    expect(screen.getByText(/Market data, phase controls and wakes are not part of this host/)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Evening journal' }).getAttribute('href')).toBe('/journals?witness=steward')
+    expect(screen.getByRole('link', { name: 'Open heartbeat' }).getAttribute('href')).toBe('/heartbeat')
+    expect(getRehearsalJobs).not.toHaveBeenCalled()
     expect(screen.queryByRole('combobox', { name: 'Run' })).toBeNull()
     expect(getStatus).not.toHaveBeenCalled()
-  })
-
-  it('opens one agent at a time on request and shows its actions', async () => {
-    renderPage()
-    const section = within(await screen.findByRole('region', { name: 'Seven agents' }))
-    const [tempest, siren, alchemist] = section.getAllByRole('group') as HTMLDetailsElement[]
-    await userEvent.setup().click(within(tempest).getByText('Tempest'))
-    expect(tempest.open).toBe(true)
-    expect(siren.open).toBe(false)
-    expect(within(tempest).getByText('Journal 2')).toBeTruthy()
-    expect(within(tempest).getByText('2 completed')).toBeTruthy()
-    expect(within(alchemist).getByText('1 failed')).toBeTruthy()
-    const actions = within(alchemist).getAllByRole('listitem', { hidden: true })
-    expect(actions.map(item => item.textContent)).toEqual(['1 Choice not recorded · Failed', '2 Choice not recorded · Failed'])
-    await userEvent.setup().click(within(tempest).getByText('Tempest'))
-    expect(tempest.open).toBe(false)
   })
 
   it('shows what was charged, and a hold only when one is waiting', async () => {
@@ -142,7 +122,7 @@ describe('private-host dashboard', () => {
   })
 
   it('reports a failed detail read without inferring spend', async () => {
-    vi.mocked(getRehearsalJobs).mockRejectedValue(new Error('boom'))
+    vi.mocked(getRehearsalRun).mockRejectedValue(new Error('boom'))
     renderPage()
     expect((await screen.findByRole('alert')).textContent).toMatch(/Run summary unavailable/)
     expect(screen.queryByRole('region', { name: 'Latest run summary' })).toBeNull()

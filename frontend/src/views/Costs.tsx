@@ -1,9 +1,10 @@
+import { runLabel } from '../rehearsal/entryLabels'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { IS_PREVIEW, IS_PRIVATE_HOST, getRehearsalRequests, getUsageSummary, getUsageEvents } from '../api'
 import { REHEARSAL_AGENTS } from '../rehearsal/contracts'
 import type { RehearsalRequest, RehearsalRequestsResponse } from '../rehearsal/contracts'
-import { dollars as sessionDollars, label } from '../rehearsal/format'
+import { dollars as sessionDollars } from '../rehearsal/format'
 import { RunSpend, RUN_SPEND_NOTE } from '../rehearsal/RunSpend'
 import { useRecordedRun } from '../rehearsal/useRecordedRun'
 import agentFixture from '../preview/fixtures.json' with { type: 'json' }
@@ -259,7 +260,7 @@ function PrivateCosts() {
         <select className="select" id="costs-run" value={runId ?? ''} disabled={!runs?.runs.length}
           onChange={event => selectRun(event.target.value || null)}>
           {!runs?.runs.length && <option value="">No run selected</option>}
-          {runs?.runs.map(value => <option key={value.run_id} value={value.run_id}>{value.run_id.slice(0, 8)} · {label(value.status)} · {value.mode}</option>)}
+          {runs?.runs.map(value => <option key={value.run_id} value={value.run_id}>{runLabel(value)}</option>)}
         </select>
       </div>
       <button type="button" className="btn btn-ghost" onClick={refreshAll}>Refresh reads</button>
@@ -273,7 +274,7 @@ function PrivateCosts() {
     {detailLoading && <p role="status">Loading run costs…</p>}
     {detailError && <p role="alert" className="error-msg">Run summary unavailable. A failed read is not a zero cost.</p>}
     {run && <section className="card" aria-label="Run cost summary">
-      <h2 className="card-title">Run {run.run_id.slice(0, 8)} · {label(run.status)}</h2>
+      <h2 className="card-title">{runLabel(run)}</h2>
       <dl className="rehearsal-metrics">
         <RunSpend run={run} />
         <div><dt>Reported subtotal</dt><dd>{sessionDollars(run.reported_cost_usd)}</dd></div>

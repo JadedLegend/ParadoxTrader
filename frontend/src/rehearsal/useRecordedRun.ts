@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
-import { getRehearsalJobs, getRehearsalRun, getRehearsalRuns } from '../api'
-import { REHEARSAL_AGENTS } from './contracts'
-import type { RehearsalJob, RehearsalRun, RehearsalRunsResponse } from './contracts'
+import { getRehearsalRun, getRehearsalRuns } from '../api'
+import type { RehearsalRun, RehearsalRunsResponse } from './contracts'
 
 type ReadState<T> = { key: string; data: T | null; loading: boolean; error: boolean }
 const empty = <T,>(): ReadState<T> => ({ key: '', data: null, loading: false, error: false })
@@ -14,14 +13,14 @@ export interface RecordedRun {
   runsError: boolean
   runId: string | null
   selectRun: (runId: string | null) => void
-  /** The selected run's summary and jobs, checked to belong to that run. */
-  detail: { run: RehearsalRun; jobs: RehearsalJob[] } | null
+  /** The selected run's summary, checked to belong to that run. */
+  detail: { run: RehearsalRun } | null
   detailLoading: boolean
   detailError: boolean
   refresh: () => void
 }
 
-// Reads the recorded session runs (GET /api/rehearsals, then /{run} and /{run}/jobs)
+// Reads the recorded session runs (GET /api/rehearsals, then /{run})
 // and selects the newest by default. A failed read is reported, never shown as empty.
 export function useRecordedRun(): RecordedRun {
   const [runId, setRunId] = useState<string | null>(null)
@@ -29,7 +28,7 @@ export function useRecordedRun(): RecordedRun {
   const listKey = JSON.stringify([retry])
   const runKey = JSON.stringify([runId, retry])
   const [listState, setListState] = useState<ReadState<RehearsalRunsResponse>>(empty)
-  const [runState, setRunState] = useState<ReadState<{ run: RehearsalRun; jobs: RehearsalJob[] }>>(empty)
+  const [runState, setRunState] = useState<ReadState<{ run: RehearsalRun }>>(empty)
 
   useEffect(() => {
     let cancelled = false
@@ -46,9 +45,9 @@ export function useRecordedRun(): RecordedRun {
     if (!runId) return
     let cancelled = false
     setRunState({ key: runKey, data: null, loading: true, error: false })
-    Promise.all([getRehearsalRun(runId), getRehearsalJobs(runId)]).then(([run, jobs]) => {
-      if (run.run_id !== runId || jobs.run_id !== runId || jobs.jobs.some(job => !REHEARSAL_AGENTS.some(agent => agent.id === job.agent_id))) throw new Error('Run scope mismatch')
-      if (!cancelled) setRunState({ key: runKey, data: { run, jobs: jobs.jobs }, loading: false, error: false })
+    getRehearsalRun(runId).then(run => {
+      if (run.run_id !== runId) throw new Error('Run scope mismatch')
+      if (!cancelled) setRunState({ key: runKey, data: { run }, loading: false, error: false })
     }).catch(() => { if (!cancelled) setRunState({ key: runKey, data: null, loading: false, error: true }) })
     return () => { cancelled = true }
   }, [runId, runKey])

@@ -1,3 +1,4 @@
+import { MemoryRouter } from 'react-router-dom'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -50,7 +51,7 @@ beforeEach(() => {
   vi.mocked(getRehearsalDecision).mockReset().mockRejectedValue(new Error('old context unavailable'))
 })
 const ownerSelect = () => screen.getByRole('combobox', { name: 'Owner' })
-async function loaded() { render(<Rehearsal />); await screen.findByRole('region', { name: 'Seven-agent progress' }); await screen.findByRole('region', { name: 'Request telemetry table' }) }
+async function loaded() { render(<MemoryRouter><Rehearsal /></MemoryRouter>); await screen.findByRole('region', { name: 'Seven-agent progress' }); await screen.findByRole('region', { name: 'Request telemetry table' }) }
 const disabled = (name: string) => (screen.getByRole('button', { name }) as HTMLButtonElement).disabled
 
 describe('read-only after-run rehearsal observability', () => {
@@ -65,6 +66,18 @@ describe('read-only after-run rehearsal observability', () => {
     const table = within(screen.getByRole('region', { name: 'Member progress table' }))
     for (const owner of REHEARSAL_AGENTS) expect(table.getByRole('button', { name: owner.name })).toBeTruthy()
     for (const state of ['Pending', 'Completed', 'Failed', 'Stopped', 'Uncertain']) expect(table.getByRole('columnheader', { name: state })).toBeTruthy()
+  })
+  it('opens a linked owner and run and filters that owner’s rounds', async () => {
+    vi.mocked(getRehearsalRuns).mockResolvedValue({ runs: [run(), run(OTHER)], total: 2, limit: 20, offset: 0 })
+    render(<MemoryRouter initialEntries={[`/rehearsal?agent=tempest&run=${OTHER}`]}><Rehearsal /></MemoryRouter>)
+    await screen.findByRole('article', { name: 'Round 2 decision' })
+    expect((screen.getByRole('combobox', { name: 'Run' }) as HTMLSelectElement).value).toBe(OTHER)
+    expect((ownerSelect() as HTMLSelectElement).value).toBe('tempest')
+    expect(screen.queryByRole('columnheader', { name: 'Recorded actions' })).toBeNull()
+    expect(screen.getByRole('article', { name: 'Round 1 decision' }).querySelector('details')?.open).toBe(false)
+    await userEvent.setup().type(screen.getByRole('searchbox', { name: 'Search rounds' }), 'round 2')
+    expect(screen.queryByRole('article', { name: 'Round 1 decision' })).toBeNull()
+    expect(screen.getByRole('article', { name: 'Round 2 decision' })).toBeTruthy()
   })
   it('preserves known zero, unknown values, requested/returned differences and bounded coverage', async () => {
     await loaded()
@@ -84,12 +97,12 @@ describe('read-only after-run rehearsal observability', () => {
   it('clears previous detail immediately on owner change and does not reuse peer integer IDs', async () => {
     await loaded()
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Read journal #1' }))
+    await user.click(screen.getByRole('button', { name: /^Read journal · Tempest ·/ }))
     await screen.findByText('tempest private record')
     await user.selectOptions(ownerSelect(), 'siren')
     expect(screen.queryByText('tempest private record')).toBeNull()
     expect(getRehearsalRecord).toHaveBeenCalledTimes(1)
-    await user.click(screen.getByRole('button', { name: 'Read journal #1' }))
+    await user.click(screen.getByRole('button', { name: /^Read journal · Siren ·/ }))
     await screen.findByText('siren private record')
     expect(getRehearsalRecord).toHaveBeenLastCalledWith(ID, 'siren', 'journal', 1)
   })
@@ -98,13 +111,13 @@ describe('read-only after-run rehearsal observability', () => {
     const staleRequests = deferred<RehearsalRequestsResponse>()
     vi.mocked(getRehearsalRecord).mockImplementationOnce(() => staleRecord.promise)
     vi.mocked(getRehearsalRequests).mockImplementationOnce(() => staleRequests.promise)
-    render(<Rehearsal />)
+    render(<MemoryRouter><Rehearsal /></MemoryRouter>)
     await screen.findByRole('region', { name: 'Seven-agent progress' })
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Read journal #1' }))
+    await user.click(screen.getByRole('button', { name: /^Read journal · Tempest ·/ }))
     await user.selectOptions(ownerSelect(), 'siren')
     await user.selectOptions(ownerSelect(), 'tempest')
-    await user.click(screen.getByRole('button', { name: 'Read journal #1' }))
+    await user.click(screen.getByRole('button', { name: /^Read journal · Tempest ·/ }))
     await screen.findByText('tempest private record')
     await act(async () => {
       staleRecord.resolve(record('tempest', 'STALE first A private record'))
@@ -117,13 +130,13 @@ describe('read-only after-run rehearsal observability', () => {
   it('rejects returned owner mismatches without leaking private bodies', async () => {
     vi.mocked(getRehearsalRecord).mockResolvedValue(record('siren', 'PEER PRIVATE'))
     await loaded()
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Read journal #1' }))
+    await userEvent.setup().click(screen.getByRole('button', { name: /^Read journal · Tempest ·/ }))
     await screen.findByText(/Private record unavailable or outside selected owner/)
     expect(screen.queryByText('PEER PRIVATE')).toBeNull()
   })
   it('separates failed reads from empty histories and supports explicit read retry', async () => {
     vi.mocked(getRehearsalRequests).mockRejectedValueOnce(new Error('no auth'))
-    render(<Rehearsal />)
+    render(<MemoryRouter><Rehearsal /></MemoryRouter>)
     await screen.findByText(/Owner requests unavailable/)
     expect(screen.queryByText(/No requests recorded/)).toBeNull()
     await userEvent.setup().click(screen.getByRole('button', { name: 'Refresh reads' }))
@@ -143,7 +156,7 @@ describe('read-only after-run rehearsal observability', () => {
     vi.mocked(getRehearsalRecord).mockImplementationOnce(() => old.promise)
     await loaded()
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Read journal #1' }))
+    await user.click(screen.getByRole('button', { name: /^Read journal · Tempest ·/ }))
     await user.selectOptions(screen.getByRole('combobox', { name: 'Run' }), OTHER)
     await waitFor(() => expect(getRehearsalRun).toHaveBeenLastCalledWith(OTHER))
     await act(async () => { old.resolve(record('tempest', 'OLD RUN PRIVATE')); await Promise.resolve() })
@@ -160,6 +173,11 @@ function decision(owner: RehearsalAgentId = 'tempest', body = '<script>literal o
     requests: [{ request_id: 'input-1', agent_id: owner, wake_id: wake, input_sha256: 'abcdef', input_coverage: 'complete', messages: [{ role: 'user', content: `${body} FULL REQUEST INPUT` }] }],
   } }
 }
+async function openRound(user: ReturnType<typeof userEvent.setup>, round: number) {
+  const summary = screen.getByText(new RegExp(`^Round ${round} ·`))
+  if (!summary.closest('details')?.open) await user.click(summary)
+}
+
 describe('explicit decision evidence continuity', () => {
   it('renders five offers separately from choice/status, admission observations and legacy unknowns', async () => {
     const values = jobs(); values[0] = { ...values[0], decision_context: decision().decision.metadata, selection_origin: 'model' }; values[1] = { ...values[1], action: null, status: 'failed', selection_origin: 'none', failure_code: 'invalid_choice' }
@@ -167,6 +185,7 @@ describe('explicit decision evidence continuity', () => {
     await loaded()
     expect(screen.getByRole('heading', { name: 'Sessions', level: 1 })).toBeTruthy()
     expect(screen.getByText('Budget when it opened')).toBeTruthy()
+    await openRound(userEvent.setup(), 1)
     const wake = within(screen.getByRole('article', { name: 'Round 1 decision' }))
     expect(wake.getAllByRole('listitem')).toHaveLength(5)
     expect(wake.getByText(/Selected action: Journal.*Model choice.*Actual status: Completed/)).toBeTruthy()
@@ -180,11 +199,13 @@ describe('explicit decision evidence continuity', () => {
     vi.mocked(getRehearsalDecision).mockResolvedValueOnce(decision())
     await loaded(); expect(getRehearsalDecision).not.toHaveBeenCalled()
     const user = userEvent.setup()
+    await openRound(user, 1)
     await user.click(screen.getByRole('button', { name: 'Read decision context · round 1' }))
     const evidence = await screen.findByRole('article', { name: 'Private decision evidence' })
     expect(evidence.textContent).toContain('<script>literal owner note</script> FULL REQUEST INPUT')
     expect(evidence.querySelector('script')).toBeNull()
     expect(evidence.textContent).toContain('abcdef')
+    await openRound(user, 2)
     await user.click(screen.getByRole('button', { name: 'Read decision context · round 2' }))
     await screen.findByText(/Decision context unavailable or outside selected owner\/wake/)
     expect(screen.queryByRole('article', { name: 'Private decision evidence' })).toBeNull()
@@ -195,8 +216,10 @@ describe('explicit decision evidence continuity', () => {
     vi.mocked(getRehearsalDecision).mockImplementationOnce(() => stale.promise).mockResolvedValue(decision('tempest', 'CURRENT EVIDENCE'))
     vi.mocked(getRehearsalRuns).mockResolvedValue({ runs: [run(), run(OTHER)], total: 2, limit: 20, offset: 0 })
     await loaded(); const user = userEvent.setup()
+    await openRound(user, 1)
     await user.click(screen.getByRole('button', { name: 'Read decision context · round 1' }))
     await user.selectOptions(ownerSelect(), 'siren'); await user.selectOptions(ownerSelect(), 'tempest')
+    await openRound(user, 1)
     await user.click(screen.getByRole('button', { name: 'Read decision context · round 1' }))
     await screen.findByRole('article', { name: 'Private decision evidence' })
     await act(async () => { stale.resolve(decision('tempest', 'STALE EVIDENCE')); await Promise.resolve() })
@@ -212,7 +235,7 @@ describe('explicit decision evidence continuity', () => {
     if (attack === 'request') value.decision.requests[0].agent_id = 'siren'
     if (attack === 'private') value.decision.private_context = { agent_id: 'siren', body: 'PEER SECRET' }
     vi.mocked(getRehearsalDecision).mockResolvedValue(value)
-    await loaded(); await userEvent.setup().click(screen.getByRole('button', { name: 'Read decision context · round 1' }))
+    await loaded(); await openRound(userEvent.setup(), 1); await userEvent.setup().click(screen.getByRole('button', { name: 'Read decision context · round 1' }))
     await screen.findByText(/Decision context unavailable or outside selected owner\/wake/)
     expect(screen.queryByText(/PEER SECRET/)).toBeNull()
   })
