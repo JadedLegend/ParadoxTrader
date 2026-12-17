@@ -2,7 +2,7 @@
 
 Status: proposed by Claude on 2026-12-17, at the owner's request ("Start the three fixes").
 **Phase 1 is built** in `realign/agent-voices` (draft PR). Phases 2 to 4 wait for the owner's
-answers at the end.
+answers at the end (question 1 is answered).
 
 ## In plain words
 
@@ -75,7 +75,7 @@ stay out, that a missing field falls back to the seed, and that the HRV text is 
 
 Not code: **each agent's own model** is already a Settings choice (`owner_settings.py`, one
 model per agent). Since Dec 10 all seven run the same free model, which chose rest on 94–95% of
-moves; other models rested on 4–31%. Picking a model per agent is the owner's call (question 1).
+moves; other models rested on 4–31%. The owner keeps them on free models during development (question 1, answered).
 
 ## Phase 2: room to grow (proposed)
 
@@ -116,8 +116,8 @@ moves; other models rested on 4–31%. Picking a model per agent is the owner's 
 
 ## Questions for the owner
 
-1. **Models.** Should each agent go back to its own model in Settings? The soul files name
-   mostly paid models; free ones on OpenRouter would cost nothing but differ from those.
+1. **Models: answered (owner, 2026-12-17).** Models are picked on OpenRouter, and the agents stay
+   on free models during development. Nothing in these phases depends on a paid model.
 2. **Periods.** Is the four-period sketch in phase 3 right, and what ends a period: only your
    switch, or a date as well?
 3. **Paper accounts.** Are today's seven $10,000 accounts the solo period, with a later switch
