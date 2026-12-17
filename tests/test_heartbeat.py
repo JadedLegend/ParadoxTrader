@@ -11,7 +11,7 @@ import socket
 import sqlite3
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from core.runtime.rehearsal.controller import RehearsalController
 from core.runtime.rehearsal.examples import ScriptedHTTP
@@ -19,6 +19,7 @@ from core.runtime.rehearsal.heartbeat import Heartbeat, Schedule
 from core.runtime.rehearsal.home import read_home
 from core.runtime.rehearsal.provider import OpenRouterTransport
 from core.runtime.rehearsal.store import RehearsalError, RehearsalStore
+from core.runtime.rehearsal.witness import WitnessStore, _visit_summary, visit_context
 from tests.test_day_runs import day_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,6 +30,62 @@ CONFIG = {"timezone": "UTC", "active_window": ["09:00", "10:00"], "active_interv
 
 def at(hour, minute, day=18, month=11):
     return datetime(2026, month, day, hour, minute, tzinfo=timezone.utc)
+
+
+class VisitSummaryTests(unittest.TestCase):
+    def test_blank_library_note_keeps_the_visit(self):
+        store = MagicMock()
+        conn = store._connection.return_value.__enter__.return_value
+        conn.execute.return_value.fetchone.return_value = ("  \n  ",)
+        job = dict(agent_id="oracle", wake_id="oracle-r1", action="library", status="completed",
+                   record_refs=[dict(kind="library", id="reading")])
+        with patch("core.runtime.rehearsal.continuity._read", return_value={"title": "Liquidity"}):
+            visit_context(store, "run", "oracle", [job])
+        self.assertIn("Liquidity", _visit_summary("Oracle", [job]))
+        self.assertNotIn("takeaway", job)
+
+    def test_return_to_an_earlier_interpretation_reports_last_change(self):
+        jobs = [dict(status="completed", record_refs=[], research=dict(id="i", interpretation=value))
+                for value in ("stable", "uncertain", "stable")]
+        text = _visit_summary("Oracle", jobs)
+        self.assertIn("uncertain", text)
+        self.assertLess(text.index("uncertain"), text.index("stable"))
+
+    def test_changed_interpretation_is_one_thread_and_a_match_is_not_learning(self):
+        first = dict(status="completed", record_refs=[], research=dict(id="i", title="Volume", interpretation="Stable"))
+        last = dict(first, research=dict(id="i", title="Volume", interpretation="Unclear"))
+        summary = _visit_summary("Oracle", [first, last])
+        self.assertEqual(summary.count("Volume"), 1)
+        self.assertIn("shifted from “Stable” to “Unclear”", summary)
+        match = dict(status="completed", record_refs=[], source_title="Option Liquidity")
+        self.assertIn("No takeaway was shared", _visit_summary("Oracle", [match]))
+
+    def test_empty_journal_is_different_from_a_saved_note_or_rest(self):
+        job = dict(action="journal", status="completed", record_refs=[])
+        self.assertIn("without saving", _visit_summary("Siren", [job]))
+        self.assertEqual(_visit_summary("Siren", [dict(job, action="rest")]), "Siren chose rest.")
+
+    def test_search_evidence_survives_interrupted_followup(self):
+        search = dict(action="library", status="completed", record_refs=[dict(kind="library", id="private")])
+        failure = dict(action="inquire", status="failed", failure_code="output_truncated")
+        summary = _visit_summary("Oracle", [search, search, failure])
+        self.assertIn("one matching section", summary)
+        self.assertIn("During the inquiry, the model response was cut short", summary)
+        self.assertNotIn("private", summary)
+
+    def test_a_forecast_does_not_hide_the_journal_outcome(self):
+        call = dict(action="call", status="completed", record_refs=[dict(kind="call", id=1)])
+        note = dict(action="journal", status="completed", record_refs=[])
+        self.assertIn("recorded a forecast but left no new journal entry", _visit_summary("Oracle", [call, note]))
+        note["record_refs"].append(dict(kind="journal", id=1))
+        self.assertIn("recorded a forecast and a journal entry", _visit_summary("Oracle", [call, note]))
+
+    def test_no_matches_and_tagged_journal(self):
+        search = dict(action="library", status="completed", record_refs=[])
+        note = dict(action="journal", status="completed", channels=["trading"], record_refs=[dict(kind="journal", id=1)])
+        summary = _visit_summary("Oracle", [search, note])
+        self.assertIn("no recorded matches", summary)
+        self.assertIn("tagged trading", summary)
 
 
 class HeartbeatTests(unittest.TestCase):
@@ -220,6 +277,47 @@ class HeartbeatTests(unittest.TestCase):
         self.assertEqual(problems[0]["agent_id"], "tempest")
         self.assertEqual(problems[0]["note"], "tempest on flaky/model: http_rejected")
 
+    def test_witness_uses_only_this_wakes_inquiry_and_explicit_takeaway(self):
+        http = ScriptedHTTP()
+        prompts = []
+
+        def scripted(url, **kwargs):
+            reply = http(url, **kwargs)
+            text = "\n".join(m["content"] for m in kwargs["json"]["messages"])
+            prompts.append(text)
+            message = reply.payload["choices"][0]["message"]
+            if "REHEARSAL ACTIVITY: journal" in text:
+                message["content"] = "Private draft.\nWitness: The short sample leaves the trend uncertain."
+            elif '"operation": "start"' in message["content"]:
+                message["content"] = json.dumps({"operation": "start", "title": "Does volume confirm the breakout?",
+                                                 "observation": "Volume fell.", "interpretation": "Confirmation is weak."})
+            return reply
+
+        def wake(run_id, owner):
+            return RehearsalController(self.store, run_id, transport=OpenRouterTransport(
+                "scripted-offline", http_post=scripted)).run_wake(owner)
+
+        beat = Heartbeat(self.store, Schedule.from_config(CONFIG), prepare_day=self.prepare_day,
+                         run_wake=wake, now=lambda: self.clock)
+        self.clock = at(9, 4)
+        run_id = beat.tick()["run_id"]
+        witness = WitnessStore(self.store.safe_run_file(run_id, "witness.sqlite3"))
+        self.assertTrue(any("Witness: " in text for text in prompts))
+        self.assertEqual(http.calls, 5)
+        [siren] = witness.list_accounts("siren")["accounts"]
+        self.assertIn("short sample", siren["content"])
+        self.assertNotIn("Private draft", str(siren))
+        [account] = witness.list_accounts("alchemist")["accounts"]
+        self.assertIn("Does volume confirm", account["content"])
+        self.assertIn("Volume fell.", account["content"])
+        self.assertIn("Confirmation is weak.", account["content"])
+        self.assertNotIn("short sample", str(account))
+        self.clock = at(10, 20)
+        beat.tick()
+        daily = str(witness.list_accounts("steward")["accounts"])
+        self.assertNotIn("short sample", daily)
+        self.assertNotIn("Volume fell", daily)
+
     def test_two_choices_per_wake_run_back_to_back_and_stop_at_rest(self):
         http, prompts, steps = ScriptedHTTP(), [], []
 
@@ -250,6 +348,77 @@ class HeartbeatTests(unittest.TestCase):
             "SELECT agent_id,substr(scheduled_at,12,5),note FROM wake_slots WHERE outcome='woke'"))
         self.assertEqual(notes[("siren", "09:02")], "choices: journal, rest")
         self.assertIsNone(notes[("tempest", "09:00")])
+
+        witness = WitnessStore(self.store.safe_run_file(result["run_id"], "witness.sqlite3"))
+        [visit] = witness.list_accounts("siren")["accounts"]
+        self.assertEqual([ref["id"] for ref in visit["source_refs"] if ref["kind"] == "wake"],
+                         ["siren-r1", "siren-r2"])
+        self.assertEqual(visit["content"], "Siren saved a journal entry.")
+        self.assertNotIn("tempest", visit["content"])
+        self.assertEqual(witness.list_accounts("steward")["total"], 0)
+
+    def test_evening_journal_survives_retries_and_carries_to_tomorrow(self):
+        beat = self.heartbeat()
+        self.clock = at(9, 0)
+        run_id = beat.tick()["run_id"]
+        witness = WitnessStore(self.store.safe_run_file(run_id, "witness.sqlite3"))
+        self.clock = at(10, 20)
+        beat.tick()
+        beat.tick()
+        [entry] = witness.list_accounts("steward")["accounts"]
+        self.assertIn("2026-11-18", entry["content"])
+        self.assertIn("Tempest", entry["content"])
+        self.assertIn("missed", entry["content"])
+        self.clock = at(9, 0, day=19)
+        tomorrow = beat.tick()["run_id"]
+        copied = WitnessStore(self.store.safe_run_file(tomorrow, "witness.sqlite3"))
+        self.assertEqual(copied.list_accounts("steward")["accounts"], [entry])
+
+    def test_one_journal_across_budget_change_and_missed_evening_tick(self):
+        self.clock = at(9, 0)
+        first = self.heartbeat().tick()["run_id"]
+        self.clock = at(9, 2)
+        beat = self.heartbeat(daily_budget_usd="7.00")
+        second = beat.tick()["run_id"]
+        self.assertNotEqual(first, second)
+        self.clock = at(9, 0, day=19)
+        tomorrow = beat.tick()["run_id"]
+        witness = WitnessStore(self.store.safe_run_file(tomorrow, "witness.sqlite3"))
+        [entry] = witness.list_accounts("steward")["accounts"]
+        self.assertIn("Tempest", entry["content"])
+        self.assertIn("Siren", entry["content"])
+        self.assertEqual([ref["id"] for ref in entry["source_refs"]], [first, second])
+
+    def test_stopping_after_witness_write_does_not_duplicate_it(self):
+        self.clock = at(9, 0)
+        beat = self.heartbeat()
+        original = WitnessStore.record_visit
+
+        def interrupted(witness, run_id, slot, jobs):
+            original(witness, run_id, slot, jobs)
+            raise KeyboardInterrupt
+
+        with patch.object(WitnessStore, "record_visit", interrupted):
+            with self.assertRaises(KeyboardInterrupt):
+                beat.tick()
+        beat.tick()
+        with beat._ledger() as ledger:
+            run_id = ledger.execute("SELECT run_id FROM days").fetchone()[0]
+            self.assertEqual(ledger.execute("SELECT count(*) FROM witness_pending WHERE first_wake IS NOT NULL").fetchone()[0], 0)
+        witness = WitnessStore(self.store.safe_run_file(run_id, "witness.sqlite3"))
+        self.assertEqual(witness.list_accounts("tempest")["total"], 1)
+        self.assertEqual(self.woken, ["tempest"])
+
+    def test_reporting_failure_retries_without_replaying_the_visit(self):
+        beat = self.heartbeat()
+        self.clock = at(9, 0)
+        with patch.object(WitnessStore, "_connection", side_effect=OSError("unavailable")):
+            run_id = beat.tick()["run_id"]
+        beat.tick()
+        beat.tick()
+        witness = WitnessStore(self.store.safe_run_file(run_id, "witness.sqlite3"))
+        self.assertEqual(witness.list_accounts("tempest")["total"], 1)
+        self.assertEqual(self.woken, ["tempest"])
 
     def test_a_failed_first_choice_ends_the_wake(self):
         calls = []

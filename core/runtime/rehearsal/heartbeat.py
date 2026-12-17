@@ -45,6 +45,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -54,6 +55,7 @@ from zoneinfo import ZoneInfo
 from .calls import CALLS_FILE, CallStore, settle_open_calls
 from .home import carries_home, continue_home, read_home
 from .provider import ProviderError
+from .witness import WitnessStore, scheduled_visit, visit_context
 from .store import MAX_WAKES_PER_AGENT, OWNERS, RehearsalConflict, RehearsalError
 
 MAX_CHOICES_PER_WAKE = 6  # Moves in one wake; rest ends it early.
@@ -219,6 +221,10 @@ class Heartbeat:
                 scheduled_at TEXT NOT NULL, window TEXT NOT NULL, outcome TEXT NOT NULL,
                 run_id TEXT, wake_id TEXT, wake_status TEXT, note TEXT,
                 recorded_at TEXT NOT NULL, finished_at TEXT)""")
+            # A pending report survives a crash without ever making a wake due again.
+            # A date alone identifies the evening journal; slots include an owner.
+            conn.execute("""CREATE TABLE IF NOT EXISTS witness_pending (
+                report_key TEXT PRIMARY KEY, local_date TEXT NOT NULL, first_wake TEXT)""")
             # Why today's day run could not open (for status and the heartbeat page).
             # Slots stay due, so a passing problem is retried until each grace ends.
             conn.execute("""CREATE TABLE IF NOT EXISTS day_errors (
@@ -241,6 +247,11 @@ class Heartbeat:
                      (self._key(slot), moment.date().isoformat(), owner, moment.isoformat(), window,
                       outcome, fields.get("run_id"), fields.get("wake_id"), fields.get("note"),
                       self.now().isoformat()))
+        if outcome == "started":
+            day = moment.date().isoformat()
+            conn.execute("INSERT OR REPLACE INTO witness_pending VALUES (?,?,?)",
+                         (self._key(slot), day, fields["wake_id"]))
+            conn.execute("INSERT OR IGNORE INTO witness_pending VALUES (?,?,NULL)", (day, day))
         conn.commit()
 
     def _finish_slot(self, conn, slot, outcome, *, note=None):
@@ -443,11 +454,65 @@ class Heartbeat:
                 return {"outcome": "busy"}
             try:
                 result = self._decide()
+                with self._ledger() as conn:
+                    self._report_visits(conn, self._local_now())
             finally:
                 settled = self._settle_calls()  # After the wakes, so it never delays one.
             if settled:
                 result["calls"] = settled
             return result
+
+    def _report_visits(self, conn, local, *, before_dispatch=False):
+        """Flush finished visits before a new home is copied, and after dispatch.
+
+        The slot and its reporting marker commit together. The account's unique
+        key covers a stop after writing it but before clearing that marker.
+        """
+        today = local.date().isoformat()
+        pending = conn.execute("SELECT * FROM witness_pending ORDER BY local_date, first_wake IS NULL").fetchall()
+        for item in pending:
+            key, day, first = item
+            try:
+                if first is not None:
+                    slot = conn.execute("SELECT * FROM wake_slots WHERE slot_key=?", (key,)).fetchone()
+                    if slot and slot["outcome"] == "started":
+                        continue
+                    if slot and slot["outcome"] == "woke":
+                        self._report_slot(slot, first)
+                else:
+                    if day == today:
+                        if before_dispatch or self._due(conn, local):
+                            continue
+                        if any(moment > local for moment, _, _ in self.schedule.slots(local.date())):
+                            continue
+                    self._report_day(conn, day)
+                conn.execute("DELETE FROM witness_pending WHERE report_key=?", (key,))
+                conn.commit()
+            except Exception as error:
+                logging.getLogger(__name__).warning("Witness report pending retry (%s)", type(error).__name__)
+                # A reporting failure must never undo, repeat or block an agent's work.
+                # Leave the marker for the next tick.
+                continue
+
+    def _report_slot(self, slot, first):
+        run_id = slot["run_id"]
+        start = int(first.rsplit("-r", 1)[1])
+        end = int(slot["wake_id"].rsplit("-r", 1)[1])
+        jobs = [job for job in self.store.list_jobs(run_id)
+                if job["agent_id"] == slot["agent_id"] and start <= job["round"] <= end]
+        witness = WitnessStore(self.store.safe_run_file(run_id, "witness.sqlite3"))
+        visit_context(self.store, run_id, slot["agent_id"], jobs)
+        witness.record_visit(run_id, slot, jobs)
+
+    def _report_day(self, conn, day):
+        runs = [row[0] for row in conn.execute(
+            "SELECT run_id FROM days WHERE local_date=? ORDER BY opened_at, rowid", (day,))]
+        if not runs:
+            return
+        slots = conn.execute("SELECT * FROM wake_slots WHERE local_date=?", (day,)).fetchall()
+        jobs = [job for run_id in runs for job in self.store.list_jobs(run_id)]
+        witness = WitnessStore(self.store.safe_run_file(runs[-1], "witness.sqlite3"))
+        witness.record_day(day, runs, slots, jobs)
 
     def _decide(self):
         """The wakes due this moment (tick's body, under the lock)."""
@@ -456,6 +521,7 @@ class Heartbeat:
         grace = timedelta(minutes=self.schedule.grace_minutes)
         with self._ledger() as conn:
             self._settle_interrupted(conn)
+            self._report_visits(conn, local, before_dispatch=True)
             self._close_earlier_days(conn, today)
             fresh = []
             missed = 0
@@ -505,7 +571,8 @@ class Heartbeat:
                 # Written before anything is sent, so a killed tick cannot buy this wake twice.
                 self._record(conn, slot, "started", run_id=run_id, wake_id=self._next_job(run_id, owner))
                 try:
-                    job = self._wake(conn, today, run_id, slot)
+                    with scheduled_visit():
+                        job = self._wake(conn, today, run_id, slot)
                 except RehearsalConflict as error:
                     self._finish_slot(conn, slot, "blocked", note=str(error))
                     continue

@@ -37,7 +37,7 @@ from .continuity import (clip_continuity, continuity_message, owner_continuity,
 from .provider import AGENT_IDS, CAPABILITIES, ProviderError, bounded_input, validate_manifest
 from .store import (RehearsalError, RehearsalStopped, RehearsalBudgetExceeded,
                     JOURNAL_OPTIONS, _choice, decimal_add, decimal_text)
-from .witness import WitnessStore
+from .witness import WitnessStore, in_visit
 
 RESEARCH_CORPUS = "library_research_corpus.json"  # The research room's shelf inside a run.
 
@@ -728,8 +728,21 @@ class RehearsalController:
                 high = middle - 1
         return candidate(low)
 
+    def _invite_takeaway(self, job, messages):
+        if not in_visit.get():
+            return messages
+        invitation = (
+            "\nIf useful, end your note with one separate line beginning 'Witness: ' for your own "
+            "visit account. In at most 300 characters, connect the question you explored with what "
+            "you found, reconsidered or still cannot tell. Distinguish evidence from guesses. "
+            "Omit private details. This line and the note are both optional.")
+        candidate = [{**messages[0], "content": messages[0]["content"] + invitation}, *messages[1:]]
+        return candidate if self._input_size(job, candidate) <= self.manifest["limits"]["max_input_bytes"] else messages
+
     def _generate(self, job, activity, messages, *, validator):
         self.store.assert_active(self.run_id, self._token)
+        if activity in ("library", "roam", "skill", "journal"):
+            messages = self._invite_takeaway(job, messages)
         return self.transport.generate(store=self.store, run_id=self.run_id, token=self._token,
                                        wake_id=job["wake_id"], agent_id=job["agent_id"],
                                        activity=activity, messages=messages,
@@ -1040,7 +1053,7 @@ class RehearsalController:
             if job is not None:
                 self.store.finish_job(self.run_id, wake_id, self._token, status="uncertain", action=action, failure_code="application_needs_review")
         finally:
-            if job is not None:
+            if job is not None and not in_visit.get():
                 self._record_witness(job["agent_id"], wake_id)
 
     def run_wake(self, owner, step=None):

@@ -1,12 +1,13 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Journals from '../src/views/Journals'
-import { getJournalNotes, getRehearsalRuns, getRehearsalRecord, getWitnessAccounts } from '../src/api'
+import { getRehearsalRun, getRehearsalJobs, getJournalNotes, getRehearsalRuns, getRehearsalRecord, getWitnessAccounts } from '../src/api'
 import { readJournalFixture } from '../src/journals/client'
 import rawFixture from '../src/journals/fixture.json'
 import type { JournalFixture, JournalParams, JournalResponse, WitnessParams, WitnessResponse } from '../src/journals/contracts'
-vi.mock('../src/api', () => ({ IS_PREVIEW: true, getJournalNotes: vi.fn(), getRehearsalRuns: vi.fn(), getRehearsalRecord: vi.fn(), getWitnessAccounts: vi.fn() }))
+vi.mock('../src/api', () => ({ IS_PREVIEW: true, getRehearsalRun: vi.fn(), getRehearsalJobs: vi.fn(), getJournalNotes: vi.fn(), getRehearsalRuns: vi.fn(), getRehearsalRecord: vi.fn(), getWitnessAccounts: vi.fn() }))
 const fixture = rawFixture as unknown as JournalFixture
 const ID = fixture.runs[0].run_id
 const OTHER = '22222222-2222-4222-8222-222222222222'
@@ -22,19 +23,35 @@ function deferred<T>() {
 }
 beforeEach(() => {
   vi.mocked(getRehearsalRuns).mockReset().mockResolvedValue({ runs: fixture.runs, total: fixture.runs.length, limit: 20, offset: 0 })
+  vi.mocked(getRehearsalJobs).mockReset().mockResolvedValue({ run_id: ID, jobs: [] })
   vi.mocked(getJournalNotes).mockReset().mockImplementation((id, params) => notes(id, params as JournalParams))
   vi.mocked(getWitnessAccounts).mockReset().mockImplementation((id, params) => accounts(id, params as WitnessParams))
   vi.mocked(getRehearsalRecord).mockReset().mockRejectedValue(new Error('unavailable original source'))
 })
 const owner = () => screen.getByRole('combobox', { name: 'Owner' })
 const state = () => screen.getByRole('combobox', { name: 'Source state' })
-async function loaded() { render(<Journals />); await screen.findByRole('region', { name: 'Selected-owner journal notes' }) }
+function renderJournals(path = '/journals') {
+  return render(<MemoryRouter initialEntries={[path]}><Journals /></MemoryRouter>)
+}
+async function loaded() { renderJournals(); await screen.findByRole('region', { name: 'Selected-owner journal notes' }) }
 async function idea() {
   await userEvent.setup().click(screen.getByRole('tab', { name: 'Idea' }))
   await screen.findByRole('button', { name: `Read original note #${digest.id}` })
 }
 const detail = () => within(screen.getByRole('region', { name: 'Selected original' }))
 describe('quiet optional read-only Journals', () => {
+  it('retrieves a bookmarked run outside page one and never substitutes a mismatched run', async () => {
+    vi.mocked(getRehearsalRun).mockResolvedValueOnce({ ...fixture.runs[0], run_id: OTHER })
+    const view = renderJournals('/journals?run=' + OTHER)
+    await waitFor(() => expect(getJournalNotes).toHaveBeenCalledWith(OTHER, expect.anything()))
+    expect((screen.getByRole('combobox', { name: 'Run' }) as HTMLSelectElement).value).toBe(OTHER)
+    view.unmount()
+    vi.mocked(getJournalNotes).mockClear()
+    vi.mocked(getRehearsalRun).mockResolvedValueOnce(fixture.runs[0])
+    renderJournals('/journals?run=' + OTHER)
+    await screen.findByText(/Run list unavailable/)
+    expect(getJournalNotes).not.toHaveBeenCalled()
+  })
   it('shows seven owners and four destinations, no mutations, and no automatic original or witness bodies', async () => {
     await loaded()
     expect(screen.getByRole('heading', { name: 'Journals', level: 1 })).toBeTruthy()
@@ -160,42 +177,48 @@ describe('quiet optional read-only Journals', () => {
     await user.click(screen.getByRole('tab', { name: 'Orientation' }))
     expect(screen.queryByRole('region', { name: 'Selected original' })).toBeNull()
   })
-  it('reads owner/steward witness only on explicit separate buttons, showing digest and mechanical attribution', async () => {
+  it('reads owner/steward witness only on explicit separate buttons, retaining source digests', async () => {
     await loaded()
     const user = userEvent.setup()
     expect(getWitnessAccounts).not.toHaveBeenCalled()
-    await user.click(screen.getByRole('button', { name: 'Read owner witness' }))
-    await screen.findByRole('heading', { name: 'Tempest private account' })
+    await user.click(screen.getByRole('button', { name: 'Visit accounts' }))
+    await screen.findByRole('heading', { name: 'Tempest visit accounts' })
     expect(getWitnessAccounts).toHaveBeenLastCalledWith(ID, { agent_id: 'tempest', limit: 20, offset: 0 })
-    expect(screen.getAllByText(/Author: witness · Method: mechanical/).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/Source digest:/).length).toBeGreaterThan(0)
-    await user.click(screen.getByRole('button', { name: 'Read steward witness' }))
-    await screen.findByRole('heading', { name: 'Steward-facing account' })
+    await user.click(screen.getByRole('button', { name: 'Daily journal' }))
+    await screen.findByRole('heading', { name: 'Daily witness journal' })
     expect(getWitnessAccounts).toHaveBeenLastCalledWith(ID, { limit: 20, offset: 0 })
     await user.selectOptions(owner(), 'siren')
-    expect(screen.queryByRole('heading', { name: 'Steward-facing account' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Daily witness journal' })).toBeNull()
     expect(getWitnessAccounts).toHaveBeenCalledTimes(2)
+  })
+  it('opens the daily journal directly from its link', async () => {
+    renderJournals('/journals?witness=steward')
+    await screen.findByRole('heading', { name: 'Daily witness journal' })
+    expect(getWitnessAccounts).toHaveBeenCalledExactlyOnceWith(ID, { limit: 20, offset: 0 })
+    expect(getJournalNotes).not.toHaveBeenCalled()
+    expect(getRehearsalJobs).not.toHaveBeenCalled()
   })
   it('rejects wrong-scope witness bodies and late A → steward → A witness completions', async () => {
     const old = deferred<WitnessResponse>()
     vi.mocked(getWitnessAccounts).mockImplementationOnce(() => old.promise)
     await loaded()
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Read owner witness' }))
-    await user.click(screen.getByRole('button', { name: 'Read steward witness' }))
-    await screen.findByRole('heading', { name: 'Steward-facing account' })
-    await user.click(screen.getByRole('button', { name: 'Read owner witness' }))
-    await screen.findByRole('heading', { name: 'Tempest private account' })
+    await user.click(screen.getByRole('button', { name: 'Visit accounts' }))
+    await user.click(screen.getByRole('button', { name: 'Daily journal' }))
+    await screen.findByRole('heading', { name: 'Daily witness journal' })
+    await user.click(screen.getByRole('button', { name: 'Visit accounts' }))
+    await screen.findByRole('heading', { name: 'Tempest visit accounts' })
     await act(async () => { old.reject(new Error('late witness A')); await Promise.resolve() })
     expect(screen.queryByText(/Witness unavailable/)).toBeNull()
     vi.mocked(getWitnessAccounts).mockImplementationOnce(async () => ({ ...(await accounts(ID, { agent_id: 'siren', limit: 20, offset: 0 })), scope: 'tempest' }))
-    await user.click(screen.getByRole('button', { name: 'Read owner witness' }))
+    await user.click(screen.getByRole('button', { name: 'Visit accounts' }))
     await screen.findByText(/Witness unavailable or outside requested scope/)
-    expect(screen.queryByRole('heading', { name: 'Tempest private account' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Tempest visit accounts' })).toBeNull()
   })
   it('distinguishes unavailable, missing and empty histories with explicit read retry', async () => {
     vi.mocked(getJournalNotes).mockRejectedValueOnce(new Error('authentication unavailable'))
-    render(<Journals />)
+    renderJournals()
     await screen.findByText(/Journal unavailable or outside selected owner/)
     expect(screen.queryByText(/No notes in this destination/)).toBeNull()
     const user = userEvent.setup()
@@ -205,7 +228,7 @@ describe('quiet optional read-only Journals', () => {
     await user.selectOptions(owner(), 'oracle')
     await screen.findByText(/Journal store missing/)
     vi.mocked(getWitnessAccounts).mockImplementationOnce(async (id, params) => ({ ...(await accounts(id, params as WitnessParams)), status: 'missing', accounts: [], total: 0 }))
-    await user.click(screen.getByRole('button', { name: 'Read owner witness' }))
+    await user.click(screen.getByRole('button', { name: 'Visit accounts' }))
     await screen.findByText(/Witness store missing/)
   })
 })
