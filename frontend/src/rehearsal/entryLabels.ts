@@ -6,15 +6,16 @@ const eastern = new Intl.DateTimeFormat('en-US', {
   hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short',
 })
 
-export function entryLabel({ agent, model, at }: {
+export function entryLabel(input: {
   agent?: string
   model?: string | null
   at?: string | null
 }) {
+  const { agent, model, at } = input
   const timestamp = at ? Date.parse(at) : NaN
   const date = Number.isFinite(timestamp) ? eastern.format(timestamp) : 'Time unavailable'
   const name = agent === 'paradox_hunter' ? 'Paradox Hunter' : agent && label(agent)
-  return [name, model, at !== undefined && date].filter(Boolean).join(' · ')
+  return [name, model, 'at' in input && date].filter(Boolean).join(' · ')
 }
 
 export function runLabel(run: RehearsalRun) {

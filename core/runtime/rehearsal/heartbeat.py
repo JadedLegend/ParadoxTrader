@@ -45,6 +45,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -487,7 +488,8 @@ class Heartbeat:
                     self._report_day(conn, day)
                 conn.execute("DELETE FROM witness_pending WHERE report_key=?", (key,))
                 conn.commit()
-            except Exception:
+            except Exception as error:
+                logging.getLogger(__name__).warning("Witness report pending retry (%s)", type(error).__name__)
                 # A reporting failure must never undo, repeat or block an agent's work.
                 # Leave the marker for the next tick.
                 continue

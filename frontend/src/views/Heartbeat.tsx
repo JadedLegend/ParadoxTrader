@@ -155,7 +155,7 @@ export default function Heartbeat() {
       </section>
 
       <details className="card mb-16">
-        <summary className="card-title">Today's wakes ({wakes.length})</summary>
+        <summary><h2 className="card-title" style={{ display: 'inline' }}>Today's wakes ({wakes.length})</h2></summary>
         {wakes.length === 0 ? <p className="settings-note">No one has woken yet today.</p> :
           <div className="usage-table-wrap" tabIndex={0} role="region" aria-label="Today's wakes, newest first">
             <table className="usage-table heartbeat-table">

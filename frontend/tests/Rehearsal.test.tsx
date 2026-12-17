@@ -67,6 +67,17 @@ describe('read-only after-run rehearsal observability', () => {
     for (const owner of REHEARSAL_AGENTS) expect(table.getByRole('button', { name: owner.name })).toBeTruthy()
     for (const state of ['Pending', 'Completed', 'Failed', 'Stopped', 'Uncertain']) expect(table.getByRole('columnheader', { name: state })).toBeTruthy()
   })
+  it('keeps a bookmarked run outside page one and the round filter on refresh', async () => {
+    render(<MemoryRouter initialEntries={['/rehearsal?run=' + OTHER]}><Rehearsal /></MemoryRouter>)
+    const search = await screen.findByRole('searchbox')
+    const user = userEvent.setup()
+    await user.type(search, 'round 2')
+    await user.click(screen.getByRole('button', { name: 'Refresh reads' }))
+    await screen.findByRole('article', { name: 'Round 2 decision' })
+    expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('round 2')
+    expect((screen.getByRole('combobox', { name: 'Run' }) as HTMLSelectElement).value).toBe(OTHER)
+    expect(getRehearsalJobs).not.toHaveBeenCalledWith(ID)
+  })
   it('opens a linked owner and run and filters that owner’s rounds', async () => {
     vi.mocked(getRehearsalRuns).mockResolvedValue({ runs: [run(), run(OTHER)], total: 2, limit: 20, offset: 0 })
     render(<MemoryRouter initialEntries={[`/rehearsal?agent=tempest&run=${OTHER}`]}><Rehearsal /></MemoryRouter>)

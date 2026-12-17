@@ -63,7 +63,7 @@ function PrivateDashboard() {
       {run && detail && <>
         <section className="card mb-16" aria-label="Latest run summary">
           <h2 className="card-title">{label(run.status)} · {run.mode === 'offline' ? 'Offline execution' : 'Real-mode manifest'}</h2>
-          <p className="rehearsal-meta">Started {entryLabel({ at: run.started_at ?? run.created_at })}{run.ended_at && <> · Ended {entryLabel({ at: run.ended_at })}</>}</p>
+          <p className="rehearsal-meta">{run.started_at ? 'Started' : 'Created'} {entryLabel({ at: run.started_at || run.created_at })}{run.ended_at && <> · Ended {entryLabel({ at: run.ended_at })}</>}</p>
           <dl className="rehearsal-metrics">
             <RunSpend run={run} />
           </dl>

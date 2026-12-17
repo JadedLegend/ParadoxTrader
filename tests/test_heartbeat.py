@@ -11,7 +11,7 @@ import socket
 import sqlite3
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from core.runtime.rehearsal.controller import RehearsalController
 from core.runtime.rehearsal.examples import ScriptedHTTP
@@ -19,7 +19,7 @@ from core.runtime.rehearsal.heartbeat import Heartbeat, Schedule
 from core.runtime.rehearsal.home import read_home
 from core.runtime.rehearsal.provider import OpenRouterTransport
 from core.runtime.rehearsal.store import RehearsalError, RehearsalStore
-from core.runtime.rehearsal.witness import WitnessStore, _visit_summary
+from core.runtime.rehearsal.witness import WitnessStore, _visit_summary, visit_context
 from tests.test_day_runs import day_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,6 +33,24 @@ def at(hour, minute, day=18, month=11):
 
 
 class VisitSummaryTests(unittest.TestCase):
+    def test_blank_library_note_keeps_the_visit(self):
+        store = MagicMock()
+        conn = store._connection.return_value.__enter__.return_value
+        conn.execute.return_value.fetchone.return_value = ("  \n  ",)
+        job = dict(agent_id="oracle", wake_id="oracle-r1", action="library", status="completed",
+                   record_refs=[dict(kind="library", id="reading")])
+        with patch("core.runtime.rehearsal.continuity._read", return_value={"title": "Liquidity"}):
+            visit_context(store, "run", "oracle", [job])
+        self.assertIn("Liquidity", _visit_summary("Oracle", [job]))
+        self.assertNotIn("takeaway", job)
+
+    def test_return_to_an_earlier_interpretation_reports_last_change(self):
+        jobs = [dict(status="completed", record_refs=[], research=dict(id="i", interpretation=value))
+                for value in ("stable", "uncertain", "stable")]
+        text = _visit_summary("Oracle", jobs)
+        self.assertIn("uncertain", text)
+        self.assertLess(text.index("uncertain"), text.index("stable"))
+
     def test_changed_interpretation_is_one_thread_and_a_match_is_not_learning(self):
         first = dict(status="completed", record_refs=[], research=dict(id="i", title="Volume", interpretation="Stable"))
         last = dict(first, research=dict(id="i", title="Volume", interpretation="Unclear"))

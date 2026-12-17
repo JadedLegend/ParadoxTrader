@@ -1,3 +1,4 @@
+import { includeLinkedRun } from '../rehearsal/linkedRun'
 import { entryLabel, runLabel } from '../rehearsal/entryLabels'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
@@ -14,7 +15,7 @@ const label = (value: string) => value.replaceAll('_', ' ').replace(/^./, char =
 const LIMIT = 20
 const MAX_OFFSET = 10000
 type Selection = { kind: 'journal'; id: number } | { kind: 'inquiry'; id: string }
-type Original = { note: JournalNote } | { title: string; entries: { id: string; content: string; source: string }[] }
+type Original = { note: JournalNote } | { title: string; truncated: boolean; entries: { id: string; content: string; source: string }[] }
 function checkedJournal(data: JournalResponse, run: string, owner: JournalOwner, channel: JournalChannel, state: JournalState, offset: number, noteId?: number): JournalResponse {
   if (data.run_id !== run || data.agent_id !== owner || data.channel !== channel || data.state !== state ||
       !['ok', 'missing'].includes(data.status) || data.limit !== LIMIT || data.offset !== offset ||
@@ -100,12 +101,13 @@ function JournalReader({ openDaily, initialOwner, initialRun }: {
   useEffect(() => {
     let cancelled = false
     setRuns({ key: runKey, data: null, loading: true, error: false })
-    getRehearsalRuns(LIMIT, runOffset).then(data => {
+    getRehearsalRuns(LIMIT, runOffset).then(async page => {
       if (cancelled) return
-      if (!Array.isArray(data.runs) || data.runs.length > LIMIT) throw new Error('Run list unavailable')
+      if (!Array.isArray(page.runs) || page.runs.length > LIMIT) throw new Error('Run list unavailable')
+      const data = await includeLinkedRun(page, linkedRun.current)
+      if (cancelled) return
       setRuns({ key: runKey, data, loading: false, error: false })
       const requested = linkedRun.current
-      linkedRun.current = null
       setRunId(current => {
         const target = current ?? requested
         return data.runs.find(run => run.run_id === target)?.run_id ?? data.runs[0]?.run_id ?? null
@@ -135,11 +137,13 @@ function JournalReader({ openDaily, initialOwner, initialRun }: {
     }) : getRehearsalRecord(runId, owner, 'inquiry', selected.id).then(data => {
       if (data.run_id !== runId || data.agent_id !== owner || data.kind !== 'inquiry' || data.id !== selected.id || !('inquiry' in data.record) ||
           data.record.inquiry.agent_id !== owner || data.record.inquiry.inquiry_id !== selected.id || !Array.isArray(data.record.entries)) throw new Error('Inquiry scope mismatch')
+      let truncated = Boolean(data.record.truncated) || data.record.entries.length > 100 || data.record.inquiry.title.length > 500
       const entries = data.record.entries.slice(0, 100).map(entry => {
         if (entry.agent_id !== owner || entry.inquiry_id !== selected.id || typeof entry.content !== 'string' || !['agent', 'operator', 'external'].includes(entry.source)) throw new Error('Inquiry source mismatch')
+        if (entry.content.length > 12000) truncated = true
         return { id: entry.entry_id, content: entry.content.slice(0, 12000), source: entry.source }
       })
-      return { title: data.record.inquiry.title.slice(0, 500), entries } as Original
+      return { title: data.record.inquiry.title.slice(0, 500), entries, truncated } as Original
     })
     request.then(data => { if (!cancelled && version === sequence.current) setOriginal({ key: originalKey, data, loading: false, error: false }) })
       .catch(() => { if (!cancelled && version === sequence.current) setOriginal({ key: originalKey, data: null, loading: false, error: true }) })
@@ -170,11 +174,11 @@ function JournalReader({ openDaily, initialOwner, initialRun }: {
   return <div className="journals-page rehearsal-page">
     <header className="page-header"><h1 className="page-title">Journals</h1><p className="page-sub">Agent notes and witness records</p></header>
     {IS_PREVIEW && <p className="notice">Scripted local examples · no live activity</p>}
-    <div className="rehearsal-toolbar"><label htmlFor="journal-run">Run</label><select id="journal-run" className="select" value={runId ?? ''} disabled={!runList?.runs.length} onChange={event => { clear(witnessScope === 'steward'); setRunId(event.target.value || null) }}>
+    <div className="rehearsal-toolbar"><label htmlFor="journal-run">Run</label><select id="journal-run" className="select" value={runId ?? ''} disabled={!runList?.runs.length} onChange={event => { clear(witnessScope === 'steward'); linkedRun.current = event.target.value || null; setRunId(linkedRun.current) }}>
       {!runList?.runs.length && <option value="">No run selected</option>}{runList?.runs.map(run => <option key={run.run_id} value={run.run_id}>{runLabel(run)}</option>)}
     </select><label htmlFor="journal-owner">Owner</label><select id="journal-owner" className="select" value={owner} onChange={event => { clear(); setOwner(event.target.value as JournalOwner) }}>{REHEARSAL_AGENTS.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select><button type="button" className="btn btn-ghost" onClick={() => { clear(witnessScope !== null); setRetry(value => value + 1) }}>Refresh reads</button></div>
     {(runs.key !== runKey || runs.loading) && <p role="status">Loading runs…</p>}{runs.key === runKey && runs.error && <p role="alert">Run list unavailable. A failed read is not an empty history.</p>}{runList?.runs.length === 0 && <p>No recorded runs on this page.</p>}
-    {runList && <div className="rehearsal-toolbar" aria-label="Run pagination"><button type="button" className="btn btn-ghost" disabled={runOffset === 0} onClick={() => { clear(witnessScope === 'steward'); setRunId(null); setRunOffset(Math.max(0, runOffset - LIMIT)) }}>Previous runs</button><button type="button" className="btn btn-ghost" disabled={runOffset + LIMIT >= runList.total || runOffset > MAX_OFFSET - LIMIT} onClick={() => { clear(witnessScope === 'steward'); setRunId(null); setRunOffset(runOffset + LIMIT) }}>Next runs</button></div>}
+    {runList && <div className="rehearsal-toolbar" aria-label="Run pagination"><button type="button" className="btn btn-ghost" disabled={runOffset === 0} onClick={() => { clear(witnessScope === 'steward'); linkedRun.current = null; setRunId(null); setRunOffset(Math.max(0, runOffset - LIMIT)) }}>Previous runs</button><button type="button" className="btn btn-ghost" disabled={runOffset + LIMIT >= runList.total || runOffset > MAX_OFFSET - LIMIT} onClick={() => { clear(witnessScope === 'steward'); linkedRun.current = null; setRunId(null); setRunOffset(runOffset + LIMIT) }}>Next runs</button></div>}
     {runId && <>
       <section className="journal-witness card" aria-label="Witness">
         <h2>Witness</h2>
@@ -215,7 +219,7 @@ function JournalReader({ openDaily, initialOwner, initialRun }: {
         {list.source_status !== 'not_applicable' && <><h3>Existing lineage source links</h3>{list.source_status === 'missing' ? <p>Lineage sources missing; no execution data inferred.</p> : list.sources.length === 0 ? <p>No linked lineage headers on this page.</p> : list.sources.map(source => <article key={source.id}><p>{source.title} · {source.state}</p><p className="rehearsal-meta">{entryLabel({ agent: source.agent_id, at: source.created_at })} · {source.provenance}{source.proposal_ids.length ? ` · Proposal source IDs: ${source.proposal_ids.join(', ')}` : ''}</p><button className="btn btn-ghost" type="button" onClick={() => select({ kind: 'inquiry', id: source.id })}>Read original inquiry {source.id.slice(0, 8)}</button></article>)}</>}
       </section>}
       {selected && (original.key !== originalKey || original.loading) && <p role="status">Loading selected original…</p>}{selected && original.key === originalKey && original.error && <p role="alert">Original unavailable or outside selected owner. No replacement text inferred.</p>}
-      {detail && <section className="journal-detail card" aria-label="Selected original">{'note' in detail ? <Note note={detail.note} onSource={id => select({ kind: 'journal', id })} /> : <><h3>Original inquiry · {detail.title}</h3><p>Literal source entries; proposal, order and fill records remain in their existing lineage.</p>{detail.entries.length === 0 ? <p>No source entries recorded.</p> : detail.entries.map(entry => <article key={entry.id}><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{entry.content}</p><p className="rehearsal-meta">Source: {entry.source} · {entry.id}</p></article>)}</>}</section>}
+      {detail && <section className="journal-detail card" aria-label="Selected original">{'note' in detail ? <Note note={detail.note} onSource={id => select({ kind: 'journal', id })} /> : <><h3>Original inquiry · {detail.title}</h3><p>Literal source entries; proposal, order and fill records remain in their existing lineage.</p>{detail.truncated && <p role="status">Only part of this inquiry is shown. Some text or entries were cut short.</p>}{detail.entries.length === 0 ? <p>No source entries recorded.</p> : detail.entries.map(entry => <article key={entry.id}><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{entry.content}</p><p className="rehearsal-meta">Source: {entry.source} · {entry.id}</p></article>)}</>}</section>}
       </>}
     </>}
   </div>

@@ -1,3 +1,4 @@
+import { includeLinkedRun } from '../rehearsal/linkedRun'
 import { useSearchParams } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { IS_PREVIEW, IS_PRIVATE_HOST, getRehearsalRuns, getRehearsalRun, getRehearsalJobs, getRehearsalRequests, getRehearsalRecord, getRehearsalDecision } from '../api'
@@ -25,15 +26,19 @@ function PrivateRecord({ value }: { value: RehearsalRecordResponse }) {
     {'inquiry' in record ? <>
       <h4>{text(record.inquiry.title, 500)}</h4><p>Inquiry state: {label(record.inquiry.state)}</p>
       {record.entries.length === 0 ? <p>No inquiry notes recorded.</p> : record.entries.slice(0, 100).map(entry => <div className="rehearsal-record-entry" key={entry.entry_id}><strong>{label(entry.kind)}</strong><p>{text(entry.content, 12000)}</p><p className="rehearsal-meta">{entryLabel({ at: entry.created_at })} · {label(entry.source)}</p></div>)}
-      {record.truncated && <p>Inquiry history is truncated.</p>}
-    </> : 'text' in record ? <><p className="rehearsal-meta">{text(record.locator, 500)}</p><p>{text(record.text, 4000)}</p>{record.truncated && <p>Source excerpt is truncated.</p>}</> : <>
-      {record.title && <h4>{text(record.title, 500)}</h4>}<p>{text(record.content, 12000)}</p><p className="rehearsal-meta">{entryLabel({ at: record.created_at })}</p>{record.truncated && <p>Private record is truncated.</p>}
+      {(record.truncated || record.entries.length > 100 || record.entries.some(entry => entry.content.length > 12000) || record.inquiry.title.length > 500) && <p>Inquiry history is truncated.</p>}
+    </> : 'text' in record ? <><p className="rehearsal-meta">{text(record.locator, 500)}</p><p>{text(record.text, 4000)}</p>{(record.truncated || record.text.length > 4000 || (record.locator?.length ?? 0) > 500) && <p>Source excerpt is truncated.</p>}</> : <>
+      {record.title && <h4>{text(record.title, 500)}</h4>}<p>{text(record.content, 12000)}</p><p className="rehearsal-meta">{entryLabel({ at: record.created_at })}</p>{(record.truncated || record.content.length > 12000 || (record.title?.length ?? 0) > 500) && <p>Private record is truncated.</p>}
     </>}
   </article>
 }
 
 export default function Rehearsal() {
   const [params] = useSearchParams()
+  return <SessionReader key={params.toString()} params={params} />
+}
+
+function SessionReader({ params }: { params: URLSearchParams }) {
   const linkedRun = useRef(params.get('run'))
   const [runId, setRunId] = useState<string | null>(null)
   const [agentId, setAgentId] = useState<RehearsalAgentId>(() => REHEARSAL_AGENTS.find(agent => agent.id === params.get('agent'))?.id ?? 'tempest')
@@ -60,10 +65,11 @@ export default function Rehearsal() {
   useEffect(() => {
     let cancelled = false
     setListState({ key: listKey, data: null, loading: true, error: false })
-    getRehearsalRuns(RUN_LIMIT, runOffset).then(data => {
+    getRehearsalRuns(RUN_LIMIT, runOffset).then(async page => {
       if (!cancelled) {
+        const data = await includeLinkedRun(page, linkedRun.current)
+        if (cancelled) return
         const requested = linkedRun.current
-        linkedRun.current = null
         setListState({ key: listKey, data, loading: false, error: false })
         setRunId(current => data.runs.find(run => run.run_id === (current ?? requested))?.run_id ?? data.runs[0]?.run_id ?? null)
       }
@@ -132,7 +138,6 @@ export default function Rehearsal() {
     setSelected(null)
     setSelectedWake(null)
     setRequestOffset(0)
-    setRoundSearch('')
     setRecordState(empty())
     setDecisionState(empty())
   }
@@ -163,14 +168,14 @@ export default function Rehearsal() {
       <p>{IS_PREVIEW ? 'All examples are mocked. Model names do not verify current real-model availability. No network fallback or paid launch occurs.' : IS_PRIVATE_HOST ? 'Owner-protected reads: the server adds the operator token; your browser never holds it or any model key.' : 'No browser operator token or model credentials are configured here. Connected reads require deliberately integrated operator authentication.'}</p>
       <p>CLI owns prepare, start, stop and resume. No launch controls are available here; inspect when useful, not continuously.</p>
     </div>
-    <div className="rehearsal-toolbar"><label htmlFor="rehearsal-run">Run</label><select id="rehearsal-run" className="select" value={runId ?? ''} onChange={event => { clearSelection(); setRunId(event.target.value || null) }} disabled={!list?.runs.length}>
+    <div className="rehearsal-toolbar"><label htmlFor="rehearsal-run">Run</label><select id="rehearsal-run" className="select" value={runId ?? ''} onChange={event => { clearSelection(); linkedRun.current = event.target.value || null; setRunId(linkedRun.current) }} disabled={!list?.runs.length}>
       {!list?.runs.length && <option value="">No run selected</option>}{list?.runs.map(value => <option key={value.run_id} value={value.run_id}>{runLabel(value)}</option>)}
     </select><button type="button" className="btn btn-ghost" onClick={refresh}>Refresh reads</button></div>
     {(listState.key !== listKey || listState.loading) && <p role="status">Loading runs…</p>}
     {listState.key === listKey && listState.error && <p role="alert" className="error-msg">Run list unavailable. A failed read is not an empty run list.</p>}
     {list && <div className="rehearsal-toolbar" aria-label="Run pagination"><span>{list.total} recorded run{list.total === 1 ? '' : 's'} · page offset {list.offset}</span>
-      <button type="button" className="btn btn-ghost" disabled={list.offset === 0} onClick={() => { clearSelection(); setRunId(null); setRunOffset(Math.max(0, runOffset - RUN_LIMIT)) }}>Previous runs</button>
-      <button type="button" className="btn btn-ghost" disabled={list.offset + RUN_LIMIT >= list.total || list.offset > MAX_OFFSET - RUN_LIMIT} onClick={() => { clearSelection(); setRunId(null); setRunOffset(runOffset + RUN_LIMIT) }}>Next runs</button></div>}
+      <button type="button" className="btn btn-ghost" disabled={list.offset === 0} onClick={() => { clearSelection(); linkedRun.current = null; setRunId(null); setRunOffset(Math.max(0, runOffset - RUN_LIMIT)) }}>Previous runs</button>
+      <button type="button" className="btn btn-ghost" disabled={list.offset + RUN_LIMIT >= list.total || list.offset > MAX_OFFSET - RUN_LIMIT} onClick={() => { clearSelection(); linkedRun.current = null; setRunId(null); setRunOffset(runOffset + RUN_LIMIT) }}>Next runs</button></div>}
     {list?.runs.length === 0 && <p className="card">No rehearsals recorded on this page.</p>}
     {runId && (runState.key !== runKey || runState.loading) && <p role="status">Loading run metadata…</p>}
     {runId && runState.key === runKey && runState.error && <p role="alert" className="error-msg">Run metadata unavailable. Completion and spend are not inferred.</p>}

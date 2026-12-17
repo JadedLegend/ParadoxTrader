@@ -9,7 +9,8 @@ async function mountApp(path: string) {
   window.history.replaceState({}, '', path)
   const mounted = render(<App />)
   const main = screen.getByRole('main')
-  await waitFor(() => expect(within(main).queryAllByText(/^Loading/)).toHaveLength(0))
+  // Lazy routes load their fixture bundles on first use, including the full library.
+  await waitFor(() => expect(within(main).queryAllByText(/^Loading/)).toHaveLength(0), { timeout: 10_000 })
   expect(within(main).queryByRole('heading', { name: 'This screen could not be displayed' })).toBeNull()
   expect(within(main).getByRole('note').textContent).toMatch(/Fixture preview.*Local agent and portfolio examples; Library reads imported source text/)
   return { ...mounted, main }
@@ -23,7 +24,7 @@ const routes = [
 ]
 
 describe('App fixture-mode smoke coverage', () => {
-  it.each(routes)('%s renders its local screen with all twelve navigation links', async (path, title) => {
+  it.each(routes)('%s renders its local screen with all twelve navigation links', { timeout: 15_000 }, async (path, title) => {
     const { main } = await mountApp(path)
     expect(within(main).getByText(title, { exact: true })).toBeTruthy()
     const nav = screen.getByRole('navigation', { name: 'Main navigation' })

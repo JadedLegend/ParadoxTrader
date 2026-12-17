@@ -3,11 +3,11 @@ import { MemoryRouter } from 'react-router-dom'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Journals from '../src/views/Journals'
-import { getRehearsalJobs, getJournalNotes, getRehearsalRuns, getRehearsalRecord, getWitnessAccounts } from '../src/api'
+import { getRehearsalRun, getRehearsalJobs, getJournalNotes, getRehearsalRuns, getRehearsalRecord, getWitnessAccounts } from '../src/api'
 import { readJournalFixture } from '../src/journals/client'
 import rawFixture from '../src/journals/fixture.json'
 import type { JournalFixture, JournalParams, JournalResponse, WitnessParams, WitnessResponse } from '../src/journals/contracts'
-vi.mock('../src/api', () => ({ IS_PREVIEW: true, getRehearsalJobs: vi.fn(), getJournalNotes: vi.fn(), getRehearsalRuns: vi.fn(), getRehearsalRecord: vi.fn(), getWitnessAccounts: vi.fn() }))
+vi.mock('../src/api', () => ({ IS_PREVIEW: true, getRehearsalRun: vi.fn(), getRehearsalJobs: vi.fn(), getJournalNotes: vi.fn(), getRehearsalRuns: vi.fn(), getRehearsalRecord: vi.fn(), getWitnessAccounts: vi.fn() }))
 const fixture = rawFixture as unknown as JournalFixture
 const ID = fixture.runs[0].run_id
 const OTHER = '22222222-2222-4222-8222-222222222222'
@@ -40,6 +40,18 @@ async function idea() {
 }
 const detail = () => within(screen.getByRole('region', { name: 'Selected original' }))
 describe('quiet optional read-only Journals', () => {
+  it('retrieves a bookmarked run outside page one and never substitutes a mismatched run', async () => {
+    vi.mocked(getRehearsalRun).mockResolvedValueOnce({ ...fixture.runs[0], run_id: OTHER })
+    const view = renderJournals('/journals?run=' + OTHER)
+    await waitFor(() => expect(getJournalNotes).toHaveBeenCalledWith(OTHER, expect.anything()))
+    expect((screen.getByRole('combobox', { name: 'Run' }) as HTMLSelectElement).value).toBe(OTHER)
+    view.unmount()
+    vi.mocked(getJournalNotes).mockClear()
+    vi.mocked(getRehearsalRun).mockResolvedValueOnce(fixture.runs[0])
+    renderJournals('/journals?run=' + OTHER)
+    await screen.findByText(/Run list unavailable/)
+    expect(getJournalNotes).not.toHaveBeenCalled()
+  })
   it('shows seven owners and four destinations, no mutations, and no automatic original or witness bodies', async () => {
     await loaded()
     expect(screen.getByRole('heading', { name: 'Journals', level: 1 })).toBeTruthy()

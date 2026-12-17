@@ -10,6 +10,7 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import sqlite3
@@ -115,7 +116,8 @@ def visit_context(store, run_id, owner, jobs):
                     try:
                         doc = _read(store, run_id, shelf, "SELECT d.title FROM library_sections s "
                                     "JOIN library_documents d USING(document_id) WHERE s.section_id=?", (section,))
-                    except sqlite3.Error:
+                    except sqlite3.Error as error:
+                        logging.getLogger(__name__).warning("Witness shelf lookup failed (%s)", type(error).__name__)
                         continue
                     if doc:
                         job["source_title"] = _short(doc["title"], 150)
@@ -123,7 +125,7 @@ def visit_context(store, run_id, owner, jobs):
         with store._connection(run_id) as conn:
             row = conn.execute("SELECT output FROM jobs WHERE wake_id=? AND agent_id=? "
                                "AND action=? AND status='completed'", (job["wake_id"], owner, action)).fetchone()
-        if not row or not row[0]:
+        if not row or not row[0] or not row[0].strip():
             continue
         if action != "inquire":
             # No excerpting the private note. Only an explicit final line is offered.
@@ -137,6 +139,7 @@ def visit_context(store, run_id, owner, jobs):
         try:
             command = json.loads(row[0])
         except ValueError:
+            logging.getLogger(__name__).warning("Witness could not decode the inquiry")
             continue
         if not isinstance(command, dict) or command.get("inquiry_id", ident) != ident:
             continue
@@ -174,7 +177,7 @@ def _distill(name, jobs):
             for key, value in evidence.items():
                 if value:
                     if key == "interpretation" and key in thread and thread[key] != value:
-                        thread.setdefault("earlier", thread[key])
+                        thread["earlier"] = thread[key]
                     thread[key] = value
     paragraphs = []
     if title_match:
