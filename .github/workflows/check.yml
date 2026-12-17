@@ -1,0 +1,26 @@
+# Copy this file to .github/workflows/check.yml in any repo to run the
+# shared check on every pull request and every push to main.
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch cancels the older run.
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    uses: JadedLegend/Runners/.github/workflows/check.yml@claude/admiring-merkle-81b99a
+    with:
+      node-dir: frontend
+      apt-packages: poppler-utils # pdftotext, for library import tests
+      pip-extra: httpx
+      pytest-args: tests # skip archive/legacy-runtime tests
