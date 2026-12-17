@@ -583,9 +583,23 @@ class RehearsalController:
         # against the owner's full notes, so a skill never pushes those out. The
         # offers themselves are never set down.
         full = continuity["chars"] if private["include_continuity"] else 0
-        while private.get("open_skills") and self._input_size(job, self._choice_messages(*candidate(full))) > cap:
-            private["open_skills"] = private["open_skills"][1:]
+        opened = list(private.get("open_skills") or [])
+
+        def set_down_skills():
+            while private.get("open_skills") and self._input_size(job, self._choice_messages(*candidate(full))) > cap:
+                private["open_skills"] = private["open_skills"][1:]
+
+        set_down_skills()
         meta, item = candidate(0)
+        if private.get("own_notes") and self._input_size(job, self._choice_messages(meta, item)) > cap:
+            # The agent's own notes are set down for this page before the wake is refused.
+            # They stay in the record and open the next page that has room. Skills set
+            # down while the notes were measured get their room back.
+            del private["own_notes"]
+            if opened:
+                private["open_skills"] = opened
+                set_down_skills()
+            meta, item = candidate(0)
         if self._input_size(job, self._choice_messages(meta, item)) > cap:
             raise ProviderError("input_bound_exceeded")
         low, high = 0, continuity["chars"] if private["include_continuity"] else 0
@@ -726,10 +740,17 @@ class RehearsalController:
         cap = self.manifest["limits"]["max_input_bytes"]
         left_off = details["private_context"].get("left_off")
         own_notes = details["private_context"].get("own_notes")
-        top = "\n\n".join(text for text in (left_off, own_notes) if text)
-        if top:
+
+        def with_top(*texts):
+            top = "\n\n".join(text for text in texts if text)
             # The provider checks the required activity and frozen lines together before reserving spend.
-            messages = [messages[0], {"role": "user", "content": top}, *messages[1:]]
+            return [messages[0], {"role": "user", "content": top}, *messages[1:]] if top else messages
+
+        full = with_top(left_off, own_notes)
+        if own_notes and self._input_size(
+                job, [full[0], continuity_message(clip_continuity(continuity, 0)), *full[1:]]) > cap:
+            full = with_top(left_off)  # Own notes are set down for this request, as on the choice page.
+        messages = full
         notes = continuity_message(continuity)
         for skill in reversed(_open_skill_messages(details["private_context"], current_skill=current_skill)):
             # Newest first; a skill that would push out the owner's notes is set down.
