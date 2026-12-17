@@ -103,40 +103,80 @@ class IdentitySeedTests(OfflineCommunityCase):
             voices.add(seed["voice"])
         self.assertEqual(len(voices), 7)
 
-    def test_all_prompts_preserve_names_seeds_orientations_and_original_relationships(self):
+    def test_all_prompts_open_with_the_soul_voice_then_orientations_and_relationships(self):
         orientation = importlib.import_module("core.runtime.orientation")
         for agent_id in self.community.AGENT_IDS:
             with self.subTest(agent_id=agent_id):
                 soul, living = self.originals(agent_id)
                 before = copy.deepcopy((soul, living))
                 prompt = self.llm.build_system_prompt(soul, living)
-                seed = self.community.get_identity_seed(agent_id)
                 self.assertIn(f"You are {soul['name']}.", prompt)
                 self.assertIn(f"Stable owner ID: {agent_id}.", prompt)
-                for field in ("temperament", "attention", "voice", "relationship_orientation", "asset_version"):
-                    self.assertIn(seed[field], prompt)
+                self.assertIn("IN YOUR CREATOR'S WORDS (from your soul file)", prompt)
+                for field in ("core_drive", "how_i_engage", "what_i_am_reaching_toward"):
+                    self.assertIn(soul[field], prompt)
+                # The voice comes first: before the shared orientation and the rules.
+                self.assertLess(prompt.index(soul["how_i_engage"]), prompt.index(orientation.WORK_ORIENTATION))
+                self.assertLess(prompt.index(soul["how_i_engage"]), prompt.index("CURRENT RESOURCE AND PERMISSION RULES"))
                 for name in ("WORK_ORIENTATION", "PRACTICAL_ORIENTATION", "RESOURCE_ORIENTATION"):
                     self.assertIn(getattr(orientation, name), prompt)
                 for perspective in soul["relational_tensions"].values():
                     self.assertIn(json.dumps(perspective, ensure_ascii=False), prompt)
                 self.assertEqual((soul, living), before)
 
-    def test_old_covenants_commitments_and_absolute_expertise_are_not_in_prompt(self):
+    def test_covenants_and_claims_of_authority_or_expertise_stay_out(self):
         for agent_id in self.community.AGENT_IDS:
             with self.subTest(agent_id=agent_id):
                 soul, _ = self.originals(agent_id)
                 prompt = self.prompt(agent_id)
-                for field in ("the_covenant", "trading_lens"):
-                    self.assertNotIn(soul[field], prompt)
+                self.assertNotIn(soul["the_covenant"], prompt)
+                self.assertNotIn(soul["epistemic_role"], prompt)
+                # Refusals come back as the agent's own lines, framed as voice, not rules.
+                self.assertIn("WHAT YOU WON'T DO (your own lines, not system rules)", prompt)
                 for commitment in soul["what_i_will_not_do"]:
-                    self.assertNotIn(commitment, prompt)
+                    self.assertIn(commitment, prompt)
                 self.assertNotIn("PROFILE COMMITMENTS", prompt)
                 self.assertNotIn("PROFILE COVENANT", prompt)
                 self.assertNotIn("I am excellent at", prompt)
+                self.assertIn("not by this description", prompt)
         hunter = self.prompt("paradox_hunter")
         self.assertNotIn("trade execution authority", hunter)
         self.assertNotIn("I am the final filter and executor", hunter)
+        self.assertIn("Pure paradox hotspots", hunter)
         self.assertIn("does not grant execution authority", hunter)
+        oracle = self.prompt("oracle")
+        self.assertIn("Long-arc cycles", oracle)
+        self.assertNotIn("excellent at timing", oracle)
+
+    def test_a_soul_without_voice_fields_falls_back_to_its_seed(self):
+        seed = self.community.get_identity_seed("weaver")
+        prompt = self.llm.build_system_prompt({"agent_id": "weaver"}, {})
+        self.assertIn(f"(from identity seed {seed['asset_version']})", prompt)
+        for field in ("temperament", "attention", "voice", "relationship_orientation"):
+            self.assertIn(seed[field], prompt)
+        soul, _ = self.originals("weaver")
+        partial = {"agent_id": "weaver", "how_i_engage": soul["how_i_engage"]}
+        prompt = self.llm.build_system_prompt(partial, {})
+        self.assertIn(soul["how_i_engage"], prompt)
+        self.assertIn(seed["temperament"], prompt)
+        self.assertIn(seed["attention"], prompt)
+        self.assertNotIn(seed["voice"], prompt)
+
+    def test_oversize_or_malformed_soul_voice_is_ignored(self):
+        soul = {
+            "agent_id": "tempest", "name": "The Tempest",
+            "core_drive": "OVERSIZE_DRIVE" * 100,
+            "how_i_engage": {"not": "TEXT_ENGAGE"},
+            "trading_lens": "Storm fronts. I am the final filter and executor. I am excellent at everything.",
+            "what_i_will_not_do": "NOT_A_LIST",
+            "what_i_am_reaching_toward": "BAD\x00CONTROL",
+        }
+        prompt = self.llm.build_system_prompt(soul, {})
+        for marker in ("OVERSIZE_DRIVE", "TEXT_ENGAGE", "NOT_A_LIST", "BAD", "executor", "excellent at"):
+            self.assertNotIn(marker, prompt)
+        self.assertIn("Storm fronts.", prompt)
+        self.assertNotIn("WHAT YOU WON'T DO", prompt)
+        self.assertNotIn("WHAT YOU ARE REACHING TOWARD", prompt)
 
     def test_source_relationships_are_revisable_views_not_actual_events_or_commands(self):
         for agent_id in self.community.AGENT_IDS:
