@@ -159,7 +159,7 @@ def fetch(symbol, price, key_id, secret, account, *, http_get, now, underlying_a
         return {**base, "status": "unavailable", "reason": "no quoted contracts near the price"}
     for item in chosen:
         quoted = _time(item.get("quote_time"))
-        item["stale"] = quoted is None or (stamp - quoted).total_seconds() > STALE_QUOTE_SECONDS
+        item["stale"] = quoted is None or not 0 <= (stamp - quoted).total_seconds() <= STALE_QUOTE_SECONDS
     state = "open" if market_open(stamp) and not all(item["stale"] for item in chosen) else "closed"
     quote_time = _time(underlying_as_of)
     if quote_time is not None:
@@ -198,12 +198,21 @@ def fetch_held(symbols, key_id, secret, *, http_get, now):
             if item is None:
                 continue
             quoted = _time(item.get("quote_time"))
-            item["stale"] = quoted is None or (stamp - quoted).total_seconds() > STALE_QUOTE_SECONDS
+            item["stale"] = quoted is None or not 0 <= (stamp - quoted).total_seconds() <= STALE_QUOTE_SECONDS
             contracts.append(item)
     missing = len(symbols) - len(contracts)
     if missing and not problems:
         problems.append(f"no quote came back for {missing} held contract{'s' if missing != 1 else ''}")
     return contracts, "; ".join(dict.fromkeys(problems)) or None
+
+
+def _valid_rows(record):
+    for key in ("contracts", "held"):
+        rows = record.get(key, [])
+        if not isinstance(rows, list) or any(not isinstance(row, dict) or
+                                             not isinstance(row.get("symbol"), str) for row in rows):
+            return False
+    return True
 
 
 def _asked(record):
@@ -220,7 +229,7 @@ def _with_held(record, extra, reason, stamp, asked=()):
     if reason:
         earlier = record.get("held_reason")
         record["held_reason"] = reason if not earlier or reason in earlier else f"{earlier}; {reason}"
-    if extra and record.get("status") == "unavailable":
+    if extra and record.get("status") in ("unavailable", "closed"):
         fresh = any(not item["stale"] for item in extra)
         record["status"] = "open" if market_open(stamp) and fresh else "closed"
     return record
@@ -244,7 +253,32 @@ class OptionsView:
             value = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, ValueError):
             return None
-        return value if isinstance(value, dict) else None
+        if not isinstance(value, dict) or not _valid_rows(value):
+            return None
+        if value.get("status") not in ("open", "closed", "unavailable"):
+            return None
+        if not isinstance(value.get("held_reason", ""), str):
+            return None
+        # Only accept the display fields written by _contract. A corrupt cache
+        # must not reach numeric formatting or expiry parsing in options_line.
+        for row in value.get("contracts", []) + value.get("held", []):
+            if type(row.get("stale")) is not bool or (not row["stale"] and _time(row.get("quote_time")) is None):
+                return None
+            if row.get("type") not in ("call", "put"):
+                return None
+            try:
+                date.fromisoformat(row.get("expiration"))
+            except (TypeError, ValueError):
+                return None
+            for field in ("strike", "bid", "ask", "iv"):
+                if field == "iv" and field not in row:
+                    continue
+                if type(row.get(field)) not in (int, float) or _number(row[field]) is None:
+                    return None
+        asked = value.get("held_asked", [])
+        if not isinstance(asked, list) or not all(isinstance(symbol, str) for symbol in asked):
+            return None
+        return value
 
     def read(self):
         record = self.cached()
@@ -256,7 +290,7 @@ class OptionsView:
             if record is None:
                 return {"symbol": self.symbol, "status": "unavailable", "feed": FEED,
                         "reason": "market closed and no options read yet"}
-            return dict(record, status="closed") if record.get("contracts") else record
+            return dict(record, status="closed") if record.get("contracts") or record.get("held") else record
         if checked is not None and 0 <= (moment - checked).total_seconds() < REFRESH_SECONDS:
             # A contract bought since this record was read is quoted now, not at the next refresh.
             held, _ = self._held_symbols()
@@ -338,7 +372,10 @@ def options_line(record, *, now=None):
     latest = max((t for t in times if t is not None), default=None)
     when = latest.astimezone(EASTERN).strftime("%b %d %H:%M ET") if latest else "unknown time"
     lead = f"{symbol} options (Alpaca indicative feed, delayed"
-    lead += ", market closed, last quotes" if record["status"] == "closed" else ""
+    if record["status"] == "closed":
+        lead += ", market closed, last quotes"
+    elif all(row.get("stale") for row in record["contracts"]):
+        lead += ", all displayed quotes are stale"
     lead += f", quotes as of {when})"
     parts = []
     for expiry in sorted({c["expiration"] for c in record["contracts"]}):
@@ -357,6 +394,8 @@ def options_line(record, *, now=None):
 
 def options_at_decision(record, moment):
     """Copy cached contracts, held ones too, and freeze their freshness at the decision time."""
+    if record and (not isinstance(record, dict) or not _valid_rows(record)):
+        return {"status": "unavailable", "reason": "malformed options record"}
     if not record or not (record.get("contracts") or record.get("held")):
         return record
 
@@ -368,6 +407,8 @@ def options_at_decision(record, moment):
             out.append(dict(contract, stale=bool(contract.get("stale")) or stale))
         return out
     copy = dict(record, contracts=frozen(record.get("contracts") or []))
+    if copy.get("status") == "open" and not market_open(moment):
+        copy["status"] = "closed"
     if record.get("held"):
         copy["held"] = frozen(record["held"])
     return copy
@@ -381,5 +422,7 @@ def options_evidence(record):
     for c in record["contracts"][:MAX_CONTRACTS]:
         contracts.append({key: c[key] for key in ("symbol", "type", "strike", "expiration", "bid", "ask",
                                                   "iv", "delta", "quote_time") if key in c})
-    return {"status": "ok" if record["status"] == "open" else "closed", "source": "alpaca-options indicative delayed",
+    # A fresh held quote can enable an exit while every displayed strike is stale.
+    available = record["status"] == "open" and any(not row.get("stale") for row in record["contracts"])
+    return {"status": "ok" if available else "closed", "source": "alpaca-options indicative delayed",
             "contracts": contracts}

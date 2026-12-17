@@ -320,6 +320,11 @@ class PaperDeskTests(unittest.TestCase):
         with mock.patch.object(PaperDesk, "_ledger", side_effect=AssertionError("ledger rebuilt per agent")):
             self.assertEqual(self.desk.held_symbols(), [CALL, PUT])
 
+    def test_invalid_quote_collections_are_refused(self):
+        for key in ("held", "contracts"):
+            result = PaperDesk._quoted({"status": "open", key: True}, CALL, NOW, price_key="bid")
+            self.assertEqual(result, (None, "not_on_view"))
+
     def test_a_held_contract_quoted_by_symbol_can_be_closed(self):
         self.open(1)
         held_only = {"status": "open", "symbol": "SPY", "contracts": [], "held": [contract(bid=6.0, ask=6.2)]}
