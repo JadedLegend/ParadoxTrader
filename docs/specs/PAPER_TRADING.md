@@ -38,7 +38,9 @@ options, a plain-rule comparison) and the `paper-loop.md` brief (extend `Lineage
    - Paper venue only. Trading is switched on for this agent.
    - Long calls and puts only: buy to open, sell to close. Limit orders only. The existing validator
      already enforces this.
-   - The contract was on this wake's options view, with a quote no older than the view.
+   - The contract was on this wake's options view. Its quote has a known time, not in the future, and is
+     no older than the options view's stale limit (30 minutes) at the moment of submission. The snapshot
+     the agent saw is kept with the order.
    - Within limits: the cost of one trade, open positions per agent, and total money at risk per
      account (see the open questions).
    - No duplicate: one move ID gives at most one order. This is the same retry rule as calls.
@@ -48,8 +50,9 @@ options, a plain-rule comparison) and the `paper-loop.md` brief (extend `Lineage
 4. **Closing always has a price.** The options view quotes only near-money contracts, so every held
    contract is also quoted on every wake, whatever its strike. If no quote comes back, the close is
    recorded as "no quote, not filled" and the agent can try again. A price is never guessed.
-5. **Expiry.** A position still open at expiry settles at its intrinsic value from the official close
-   (`closes.py`), the same way option calls settle now.
+5. **Expiry.** A position still open at expiry settles at a simulated intrinsic value, taken from the daily
+   close `closes.py` already uses (Alpaca's IEX feed), the same way option calls settle now. It is
+   labelled simulated, because it is not the official settlement price.
 6. **What the agent sees each wake.** Its open positions (entry, current bid/ask, gain or loss so far,
    days left, its own exit plan), and closed results since its last wake. Kept short so it fits within the
    page limit; phase 2 measures this.
