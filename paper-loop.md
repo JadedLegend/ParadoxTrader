@@ -38,7 +38,7 @@ Key files to read before touching code
 
 Working rules
 - Extend `LineageStore` + `queue.py` + `lifecycle.py` rather than creating a second approval queue or reviving `council.py` / `alpaca.py:submit_trade`.
-- Keep `api/rehearsal.py` strictly GET-only and isolated; agents never hold trading keys or call broker endpoints directly inside a wake.
+- Keep `api/rehearsal.py` strictly GET-only and isolated; agents never hold trading keys or call broker endpoints directly inside a wake; their trades reach a paper venue only through the code checks in `docs/specs/PAPER_TRADING.md` (owner's decision, 2026-12-17).
 - Paper trading must be explicitly armed, `PK...` paper keys only, and bounded initially to defined-risk long options / debit spreads (no margin, no short options, no live keys).
 - Preserve separation between observation, interpretation, proposal, authorization, order intent, fill, position, and later review. Never overwrite a proposal with an outcome.
 - Commit local intent and deterministic `client_order_id` before any broker call; reconciliation must be read-only and idempotent on restart.
