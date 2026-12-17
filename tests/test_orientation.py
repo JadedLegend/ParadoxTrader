@@ -76,14 +76,11 @@ class OrientationTests(OfflineCase):
         self.assertNotIn("must synthesize", practical)
         self.assertNotIn("forced coherence", practical)
 
-    def test_resource_orientation_distinguishes_simulated_points_from_actual_funding(self):
+    def test_resource_orientation_speaks_of_actual_funding_not_stale_points(self):
         resource = self.orientation.RESOURCE_ORIENTATION.lower()
-        self.assertIn("hrv", resource)
-        self.assertIn("simulated", resource)
-        self.assertIn("not money", resource)
-        self.assertIn("not measured token or dollar costs", resource)
-        self.assertIn("specialty discounts", resource)
-        self.assertIn("configured estimates", resource)
+        # The day run applies no HRV points (docs/specs/REALIGNMENT.md, phase 1).
+        self.assertNotIn("hrv", resource)
+        self.assertNotIn("specialty discounts", resource)
         self.assertRegex(resource, r"creator.{0,20}funding")
         self.assertIn("no fixed financial allowance", resource)
         self.assertIn("not a compulsory tally", resource)
@@ -98,9 +95,9 @@ class OrientationTests(OfflineCase):
         hunter = persona("paradox_hunter", "soul")
         prompt = build_system_prompt(hunter, persona("paradox_hunter", "living"))
         self.assert_orientation_in_prompt(prompt)
-        from core.runtime.community import get_identity_seed
-        self.assertIn(get_identity_seed("paradox_hunter")["attention"], prompt)
+        self.assertIn(hunter["how_i_engage"], prompt)
         self.assertNotIn(hunter["epistemic_role"], prompt)
+        self.assertNotIn("executor", prompt)
         self.assertIn(self.orientation.RESOURCE_ORIENTATION, prompt)
 
     def test_system_prompt_preserves_all_seven_names_role_lenses_as_starting_perspectives(self):
@@ -113,10 +110,8 @@ class OrientationTests(OfflineCase):
                 prompt = build_system_prompt(soul, living)
                 self.assert_orientation_in_prompt(prompt)
                 self.assertIn(soul["name"], prompt)
-                from core.runtime.community import get_identity_seed
-                seed = get_identity_seed(aid)
-                self.assertIn(seed["attention"], prompt)
-                self.assertIn(seed["voice"], prompt)
+                self.assertIn(soul["core_drive"], prompt)
+                self.assertIn(soul["how_i_engage"], prompt)
                 self.assertRegex(prompt.lower(), r"optional|starting perspectives?")
                 self.assertRegex(prompt.lower(), r"(?:not|no).{0,80}authority|does not grant execution authority")
                 self.assertEqual(json.dumps([soul, living], sort_keys=True), before)
