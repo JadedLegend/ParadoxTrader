@@ -4,8 +4,9 @@ Actual temporary stores; the network is blocked."""
 import json
 from pathlib import Path
 import sqlite3
+from unittest.mock import patch
 
-from core.runtime.rehearsal.controller import validate_choice
+from core.runtime.rehearsal.controller import RehearsalController, validate_choice
 from core.runtime.rehearsal.home import CARRIED_FILES
 from core.runtime.rehearsal.own_notes import (OWN_NOTES_FILE, OwnNotesStore, own_notes_text,
                                               validate_revise)
@@ -63,6 +64,8 @@ class OwnNotesStoreTests(test_left_off.Blocked):
                     {"focus": "f" * 401}, {"self": "s" * 301}, {"questions": "not a list"},
                     {"questions": ["q"] * 9}, {"learned": ["l" * 201]}, {"learned": [""]},
                     {"learned": [5]}, {"focus": "a\ud800b"}, {"learned": ["\udfff"]},
+                    {"focus": "one\u2028two"}, {"self": "one\u2029two"}, {"learned": ["one\x85two"]},
+                    {"questions": ["a\x7fb"]},
                     {"focus": "f" * 400, "self": "s" * 300, "learned": ["l" * 200] * 3}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 validate_revise(bad)
@@ -140,3 +143,44 @@ class OwnNotesWakeTests(test_left_off.LeftOffWakeTests):
         self.choices["siren"] = ['{"action":"rest"}']
         self.wake("siren")
         self.assertIn('REVISE: your notes are yours to grow', self.pages["siren"][0])
+
+    def _pages_with_notes_do_not_fit(self):
+        # The real encoder, except that any request carrying the notes counts as one byte over the cap.
+        measure = RehearsalController._input_size
+
+        def size(controller, job, messages):
+            over = any("YOUR OWN NOTES" in str(m.get("content", "")) for m in messages)
+            return controller.manifest["limits"]["max_input_bytes"] + 1 if over else measure(controller, job, messages)
+
+        return patch.object(RehearsalController, "_input_size", size)
+
+    def test_a_full_choice_page_sets_the_notes_down_rather_than_refusing_the_wake(self):
+        self.choices["siren"] = ['{"action":"rest","revise":{"focus":"Hear the quiet names."}}',
+                                 '{"action":"rest"}']
+        self.wake("siren", step=(1, 2))
+        with self._pages_with_notes_do_not_fit():
+            job = self.wake("siren", step=(2, 2))
+        self.assertEqual(job["status"], "completed")
+        self.assertNotIn("YOUR OWN NOTES", self.pages["siren"][1])
+        self.assertEqual(self.notes_now("siren")["focus"][0], "Hear the quiet names.")  # Still in the record.
+
+    def test_a_full_activity_request_sets_the_notes_down_rather_than_failing(self):
+        self.choices["siren"] = ['{"action":"rest","revise":{"focus":"Roam toward the quiet names."}}',
+                                 '{"action":"roam"}']
+        self.wake("siren", step=(1, 2))
+        measure = RehearsalController._input_size
+
+        def size(controller, job, messages):
+            # Only the activity request is full; the choice page keeps its notes.
+            activity = any("REHEARSAL ACTIVITY" in str(m.get("content", "")) for m in messages)
+            over = activity and any("YOUR OWN NOTES" in str(m.get("content", "")) for m in messages)
+            return controller.manifest["limits"]["max_input_bytes"] + 1 if over else measure(controller, job, messages)
+
+        with patch.object(RehearsalController, "_input_size", size):
+            job = self.wake("siren", step=(2, 2))
+        self.assertEqual((job["status"], job["action"]), ("completed", "roam"))
+        self.assertIn("YOUR OWN NOTES", self.pages["siren"][1])
+        self.assertNotIn("Roam toward the quiet names.", self.activities[0])
+
+    def notes_now(self, agent):
+        return OwnNotesStore(self.store.safe_run_file(self.day, OWN_NOTES_FILE)).current(agent)

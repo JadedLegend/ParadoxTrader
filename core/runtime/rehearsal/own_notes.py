@@ -28,6 +28,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 import json
 import sqlite3
+import unicodedata
 
 OWN_NOTES_FILE = "own_notes.sqlite3"
 FOCUS_CHARS = 400
@@ -68,10 +69,15 @@ CREATE TRIGGER IF NOT EXISTS revisions_no_delete BEFORE DELETE ON revisions
 """
 
 
+# One line stays one line: no control characters (Cc, which includes U+0085), no line or
+# paragraph separators (U+2028, U+2029), and no lone surrogates (Cs), which an escaped one in
+# the JSON can produce and which cannot be stored as UTF-8.
+_NOT_IN_A_LINE = frozenset(("Cc", "Cs", "Zl", "Zp"))
+
+
 def _line(value, limit):
     if (not isinstance(value, str) or not value.strip() or len(value) > limit
-            or any(ord(c) < 32 or 0xD800 <= ord(c) <= 0xDFFF for c in value)):
-        # A lone surrogate (from an escaped one in the JSON) cannot be stored as UTF-8.
+            or any(unicodedata.category(c) in _NOT_IN_A_LINE for c in value)):
         raise ValueError("invalid own notes line")
     return value
 
