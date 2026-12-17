@@ -1,7 +1,9 @@
 # Paper trading: agents open and close their own trades
 
 Status: **decided by the owner on 2026-12-17:** a trade goes through by itself after the code checks, on
-paper only, under one owner switch; each agent's paper account starts at $10,000. **The rest is a draft for the owner's review.** Nothing is built yet.
+paper only, under one owner switch; each agent's paper account starts at $10,000. Spec merged 2026-12-17. **Phase 1 is built:** `core/trading/broker.py` (the doorway and the practice
+broker) and `core/trading/paper.py` (the desk: checks, cash, open, close, expiry), tested offline in
+`tests/test_paper_desk.py`. No agent can reach it yet; phase 2 wires the moves.
 
 Builds on [`OPTIONS_CALLS.md`](OPTIONS_CALLS.md), the [evaluation protocol](../research/ParadoxEdgeTrader_Evaluation_Protocol.md),
 and the kept groundwork in `core/trading/` (mock broker, lineage store, paper lifecycle).
@@ -72,7 +74,8 @@ options, a plain-rule comparison) and the `paper-loop.md` brief (extend `Lineage
 - Every limit is enforced in code, never by asking the model in a prompt.
 - Orders and fills are append-only, and a correction is a new record. The position row is a running total
   kept from the fills. Reopening a contract later reopens that row.
-- The trading switch is off on install. Turning it on is the owner's act.
+- The trading switch is off on install. Turning it on is the owner's act. The switch stops new trades
+  only: an agent can always close what it already holds, in market hours at a fresh quote (owner, 2026-12-17).
 - A stop or crash never buys twice. Orders reuse the request rule of one move ID to one order.
 
 ## Phases (one PR each)
@@ -117,3 +120,9 @@ Checked against `main` at `c9c6d0a`. These are things the engine will meet in th
   results and open cost. Unknown stays unknown: a missing fill leaves the balance marked uncertain, not guessed.
 - **Checked and true as written:** long calls and puts only with limit orders (`validation.py:79-81`); the 30-minute
   quote limit (`core/market/options.py:31`); the pilot limits to lift (`lifecycle.py:24`, `:122`, `:129`).
+
+How phase 1 met these points:
+- Cash is worked out each time in `PaperDesk._ledger`: $10,000, minus buy fills × 100, plus sell fills × 100, plus
+  expiry settlements, minus the full cost of any order not yet confirmed. It never reads `cost_basis`.
+- Expiry has its own append-only `paper_settlements` record, which closes the position at intrinsic value, including 0.
+- A reopen after a full close reuses the one position row (tested). Phase 4 still needs realized results per close.

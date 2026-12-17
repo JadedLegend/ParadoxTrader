@@ -264,6 +264,33 @@ class LineageStore:
         result["review_status"] = queue["status"]
         return result
 
+    def approve_by_rules(self, proposal_id, agent_id, notes):
+        """Write the queue approval the trading desk's code checks earned. Same queue, own source.
+
+        Idempotent: an approved proposal stays approved. Only a pending proposal changes.
+        """
+        text(notes, "notes", maximum=2000, empty=False)
+        with self._connection() as conn:
+            proposal = self._proposal(conn, proposal_id, agent_id)
+            # Only a proposal the desk itself wrote, after its checks, can be approved by its rules.
+            desk = conn.execute("SELECT 1 FROM lineage_operations WHERE agent_id=? AND kind='create_proposal' "
+                                "AND result_id=? AND operation_key LIKE 'paper:%:proposal' LIMIT 1",
+                                (agent_id, proposal_id)).fetchone()
+            if desk is None:
+                raise LineageAccessError("only the trading desk's own proposals can be approved by its rules")
+            if proposal["review_status"] == "approved":
+                return proposal
+            if proposal["review_status"] != "pending":
+                raise LineageConflict("only a pending proposal can be approved by the trading rules")
+            now = _now()
+            conn.execute("UPDATE trade_queue SET status='approved',reviewer_notes=?,reviewed_at=? WHERE id=? AND status='pending'",
+                         (notes, now, proposal["queue_id"]))
+            _event(conn, proposal["inquiry_id"], agent_id, "proposal_reviewed",
+                   {"proposal_id": proposal_id, "queue_id": proposal["queue_id"], "review_status": "approved",
+                    "reviewer_notes": notes, "source": "trading_rules"}, now)
+            self._touch(conn, proposal["inquiry_id"], now)
+            return self._proposal(conn, proposal_id, agent_id)
+
     def get_proposal(self, proposal_id, agent_id):
         with self._connection() as conn:
             return self._proposal(conn, proposal_id, agent_id)
