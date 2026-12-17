@@ -6,6 +6,7 @@ choose reaches this module yet; phase 2 wires the ``trade`` and ``close`` moves.
 - Paper only. The broker must say ``paper = True``, and every fill is simulated
   against the indicative delayed quote the agent was shown.
 - The owner's switch is passed in and fails closed: anything but True is off.
+  It stops new trades only; an agent can always close what it holds.
 - The checks run in code, never in a prompt. A failed check is recorded with
   its reason, so the agent can be shown it on its next page.
 - Cash is the only limit (owner, 2026-12-17): each agent starts with $10,000,
@@ -354,12 +355,13 @@ class PaperDesk:
         return self._act(agent_id, *self._decide(agent_id, move_id, "trade", decide), now)
 
     def close_trade(self, agent_id, move_id, choice, options, *, now):
-        """A ``close`` move: sell to close the agent's own position at the quoted bid."""
+        """A ``close`` move: sell to close the agent's own position at the quoted bid.
+
+        The owner's switch stops new trades only (owner, 2026-12-17): an agent can always
+        close what it holds, during market hours and at a fresh quote like any close."""
         now = _aware(now, "now")
 
         def decide(conn):
-            if not self._switched_on(agent_id):
-                return self._refuse("trading_off")
             try:
                 if not isinstance(choice, dict):
                     raise ValueError("choice")
@@ -438,7 +440,7 @@ class PaperDesk:
 
     def _late(self, agent_id, move, now):
         """Why an accepted move may no longer be sent now, or None while it still may."""
-        if not self._switched_on(agent_id):
+        if move["kind"] == "trade" and not self._switched_on(agent_id):
             return "trading_off"
         if now.astimezone(EASTERN).date() > _occ(move["symbol"])[1]:
             return "expired"

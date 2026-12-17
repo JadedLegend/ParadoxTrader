@@ -240,6 +240,25 @@ class PaperDeskTests(unittest.TestCase):
         with self.assertRaises(LineageAccessError):
             RulesLifecycle(self.store, self.broker, agent_id="alchemist").submit(proposal)
 
+    def test_switch_off_stops_new_trades_but_never_closes(self):
+        self.open(2)
+        self.broker.fail_after_accept_once = True
+        pending = self.desk.close_trade("alchemist", "c1", {"symbol": CALL, "reason": "Trim", "contracts": 1}, view(), now=NOW)
+        self.assertEqual(pending["status"], "pending")
+        self.switch["alchemist"] = False
+        self.assertEqual(self.open(1, move="new")["reason_code"], "trading_off")
+        [resumed] = self.desk.reconcile("alchemist", now=NOW)
+        self.assertEqual((resumed["move_id"], resumed["status"]), ("c1", "filled"))
+        closed = self.desk.close_trade("alchemist", "c2", {"symbol": CALL, "reason": "Out"}, view(), now=NOW)
+        self.assertEqual((closed["status"], closed["qty"]), ("filled", 1))
+        self.assertEqual(self.desk.account("alchemist")["positions"], [])
+        # Closes still need market hours and a real quote.
+        self.switch["alchemist"] = True
+        self.open(1, move="again")
+        self.switch["alchemist"] = False
+        shut = self.desk.close_trade("alchemist", "c3", {"symbol": CALL, "reason": "Out"}, view(status="closed"), now=NOW)
+        self.assertEqual(shut["reason"], "no quote, not filled")
+
     def test_close_in_progress_blocks_a_second_close(self):
         self.open(2)
         self.broker.fail_after_accept_once = True

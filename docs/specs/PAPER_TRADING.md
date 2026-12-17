@@ -74,7 +74,8 @@ options, a plain-rule comparison) and the `paper-loop.md` brief (extend `Lineage
 - Every limit is enforced in code, never by asking the model in a prompt.
 - Orders and fills are append-only, and a correction is a new record. The position row is a running total
   kept from the fills. Reopening a contract later reopens that row.
-- The trading switch is off on install. Turning it on is the owner's act.
+- The trading switch is off on install. Turning it on is the owner's act. The switch stops new trades
+  only: an agent can always close what it already holds, in market hours at a fresh quote (owner, 2026-12-17).
 - A stop or crash never buys twice. Orders reuse the request rule of one move ID to one order.
 
 ## Phases (one PR each)
