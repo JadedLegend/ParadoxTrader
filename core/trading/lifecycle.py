@@ -204,3 +204,27 @@ class PaperLifecycle:
         if snapshot is None:
             return self._issue(order, "submission_unknown")
         return self._apply(order, snapshot)
+
+
+class RulesLifecycle(PaperLifecycle):
+    """The same lifecycle for the trading desk, which has already run the code checks.
+
+    The pilot limits are lifted here (docs/specs/PAPER_TRADING.md, part 3): any
+    agent and any valid single-leg contract. The venue must still be a paper
+    MockBroker (the practice broker is one), and a proposal still executes only
+    for its own agent and only after its queue approval.
+    """
+
+    def __init__(self, store, broker, *, agent_id):
+        if not isinstance(broker, MockBroker) or getattr(broker, "paper", False) is not True:
+            raise LineageAccessError("the trading desk requires a paper broker")
+        if not isinstance(agent_id, str) or not agent_id.strip() or len(agent_id) > 100:
+            raise LineageAccessError("invalid agent")
+        self.store = store
+        self.broker = broker
+        self.agent_id = agent_id
+
+    def _owner(self, value):
+        if value.get("agent_id") != self.agent_id:
+            raise LineageAccessError("a proposal executes only for its own agent")
+        return value

@@ -1,7 +1,9 @@
 # Paper trading: agents open and close their own trades
 
 Status: **decided by the owner on 2026-12-17:** a trade goes through by itself after the code checks, on
-paper only, under one owner switch; each agent's paper account starts at $10,000. **The rest is a draft for the owner's review.** Nothing is built yet.
+paper only, under one owner switch; each agent's paper account starts at $10,000. Spec merged 2026-12-17. **Phase 1 is built:** `core/trading/broker.py` (the doorway and the practice
+broker) and `core/trading/paper.py` (the desk: checks, cash, open, close, expiry), tested offline in
+`tests/test_paper_desk.py`. No agent can reach it yet; phase 2 wires the moves.
 
 Builds on [`OPTIONS_CALLS.md`](OPTIONS_CALLS.md), the [evaluation protocol](../research/ParadoxEdgeTrader_Evaluation_Protocol.md),
 and the kept groundwork in `core/trading/` (mock broker, lineage store, paper lifecycle).
