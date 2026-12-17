@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from core.trading.broker import FILL_LABEL, Broker, PracticeBroker
+from core.trading.broker import FILL_LABEL, Broker, BrokerUnavailable, PracticeBroker
 from core.trading.lifecycle import RulesLifecycle
 from core.trading.lineage.errors import LineageAccessError, LineageConflict, LineageError
 from core.trading.lineage.store import LineageStore
@@ -178,9 +178,9 @@ class PaperDeskTests(unittest.TestCase):
         # The unconfirmed order keeps its cost set aside.
         self.assertEqual(self.cash(), STARTING_CASH - Decimal("1020"))
         self.assertEqual(self.open(18, move="too-much")["reason_code"], "not_enough_cash")
-        [done] = self.desk.reconcile("alchemist")
+        [done] = self.desk.reconcile("alchemist", now=NOW)
         self.assertEqual((done["move_id"], done["status"]), ("lost", "filled"))
-        self.assertEqual(self.desk.reconcile("alchemist"), [])
+        self.assertEqual(self.desk.reconcile("alchemist", now=NOW), [])
         self.assertEqual(self.count("SELECT COUNT(*) FROM mock_venue_orders", venue=True), 1)
         self.assertEqual(self.cash(), STARTING_CASH - Decimal("1020"))
 
@@ -220,7 +220,9 @@ class PaperDeskTests(unittest.TestCase):
         self.assertEqual((result["status"], result["reason"]), ("refused", "no quote, not filled"))
         self.assertEqual(self.desk.account("alchemist")["positions"][0]["contracts"], 2)
         missing = self.desk.close_trade("alchemist", "c2", {"symbol": CALL, "reason": "Exit"}, view(contract(PUT)), now=NOW)
-        self.assertEqual(missing["reason_code"], "not_on_view")
+        self.assertEqual(missing["reason"], "no quote, not filled")
+        closed = self.desk.close_trade("alchemist", "c3", {"symbol": CALL, "reason": "Exit"}, view(status="closed"), now=NOW)
+        self.assertEqual(closed["reason_code"], "no_quote")
 
     def test_only_the_owner_can_close_and_only_what_it_holds(self):
         self.open(2)
@@ -245,9 +247,84 @@ class PaperDeskTests(unittest.TestCase):
                                                now=NOW)["status"], "pending")
         self.assertEqual(self.desk.close_trade("alchemist", "c2", {"symbol": CALL, "reason": "Again"}, view(),
                                                now=NOW)["reason_code"], "close_pending")
-        self.desk.reconcile("alchemist")
+        self.desk.reconcile("alchemist", now=NOW)
         self.assertEqual(self.count("SELECT COUNT(*) FROM mock_venue_orders", venue=True), 2)
         self.assertEqual(self.desk.account("alchemist")["positions"], [])
+
+    # -- stops and retries -------------------------------------------------------
+
+    def test_a_stop_at_any_step_resumes_to_one_order(self):
+        steps = [(self.store, "create_inquiry"), (self.store, "create_proposal"), (self.store, "approve_by_rules"),
+                 (RulesLifecycle, "submit")]
+        for index, (owner, name) in enumerate(steps):
+            with self.subTest(step=name):
+                move = f"stop-{index}"
+                original = getattr(owner, name)
+                calls = {"n": 0}
+
+                def once(*args, **kwargs):
+                    calls["n"] += 1
+                    if calls["n"] == 1:
+                        raise RuntimeError("stopped")
+                    return original(*args, **kwargs)
+
+                with mock.patch.object(owner, name, side_effect=once, autospec=owner is RulesLifecycle):
+                    with self.assertRaises(RuntimeError):
+                        self.desk.open_trade("alchemist", move, trade(1), view(), now=NOW)
+                    before = self.cash()
+                    # The cost stays set aside while the move is unfinished.
+                    self.assertEqual(before, STARTING_CASH - Decimal("510") * (index + 1))
+                    result = self.desk.open_trade("alchemist", move, trade(1), view(contract(ask=7.7)),
+                                                  now=NOW + timedelta(minutes=1))
+                self.assertEqual((result["status"], result["limit_price"]), ("filled", "5.1"))
+                self.assertEqual(self.cash(), before)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM mock_venue_orders", venue=True), 4)
+
+    def test_an_unsent_move_lapses_instead_of_going_out_late(self):
+        cases = {"trading_off": NOW, "quote_stale": NOW + timedelta(hours=2),
+                 "expired": datetime(2027, 1, 16, 15, 0, tzinfo=timezone.utc)}
+        for code, later in cases.items():
+            with self.subTest(code=code):
+                move = f"lapse-{code}"
+                with mock.patch.object(self.broker, "submit_order", side_effect=BrokerUnavailable("down")):
+                    pending = self.desk.open_trade("alchemist", move, trade(1), view(), now=NOW)
+                self.assertEqual(pending["status"], "pending")
+                self.switch["alchemist"] = code != "trading_off"
+                [result] = self.desk.reconcile("alchemist", now=later)
+                self.assertEqual((result["move_id"], result["status"], result["reason_code"]), (move, "lapsed", code))
+                self.switch["alchemist"] = True
+                again = self.desk.open_trade("alchemist", move, trade(1), view(), now=NOW)
+                self.assertEqual(again["status"], "lapsed")
+                self.assertEqual(self.desk.reconcile("alchemist", now=NOW), [])
+        self.assertEqual(self.cash(), STARTING_CASH)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM mock_venue_orders", venue=True), 0)
+        with sqlite3.connect(self.path) as conn:
+            statuses = [s for (s,) in conn.execute("SELECT status FROM lineage_orders")]
+        self.assertEqual(statuses, ["canceled"] * 3)
+
+    def test_a_confirmed_order_is_applied_even_when_late(self):
+        self.broker.fail_after_accept_once = True
+        self.assertEqual(self.open(1, move="late")["status"], "pending")
+        self.switch["alchemist"] = False
+        [result] = self.desk.reconcile("alchemist", now=NOW + timedelta(days=30))
+        self.assertEqual(result["status"], "filled")
+
+    # -- position shapes -----------------------------------------------------------
+
+    def test_two_buys_then_one_close_and_a_reopen(self):
+        self.open(1, move="b1")
+        self.desk.open_trade("alchemist", "b2", trade(2, plan={"wrong_if": "Under 580", "target": "Hold", "by": "2027-01-13"}),
+                             view(contract(ask=6.0)), now=NOW)
+        position = self.desk.account("alchemist")["positions"][0]
+        self.assertEqual((position["contracts"], position["plan"]["wrong_if"]), (3, "Under 580"))
+        self.assertEqual(Decimal(position["average_entry_price"]), (Decimal("5.1") + Decimal("12")) / 3)
+        closed = self.desk.close_trade("alchemist", "c1", {"symbol": CALL, "reason": "Out"}, view(), now=NOW)
+        self.assertEqual((closed["status"], closed["qty"]), ("filled", 3))
+        self.assertEqual(self.cash(), STARTING_CASH - Decimal("510") - Decimal("1200") + Decimal("1470"))
+        reopened = self.open(1, move="b3")
+        self.assertEqual(reopened["status"], "filled")
+        position = self.desk.account("alchemist")["positions"][0]
+        self.assertEqual((position["contracts"], position["average_entry_price"]), (1, "5.1"))
 
     # -- expiry ----------------------------------------------------------------
 
@@ -255,13 +332,15 @@ class PaperDeskTests(unittest.TestCase):
         self.open(2)
         after = datetime(2027, 1, 16, 15, 0, tzinfo=timezone.utc)
         with self.assertRaises(LineageError):
-            self.desk.settle_expiry("alchemist", CALL, 612, now=datetime(2027, 1, 15, 20, 0, tzinfo=timezone.utc))
+            self.desk.settle_expiry("alchemist", CALL, 612, close_date="2027-01-15", now=datetime(2027, 1, 15, 20, 0, tzinfo=timezone.utc))
         self.assertEqual(self.desk.close_trade("alchemist", "late", {"symbol": CALL, "reason": "Too late"}, view(),
                                                now=after)["reason_code"], "expired")
-        settled = self.desk.settle_expiry("alchemist", CALL, "612", now=after)
+        with self.assertRaises(LineageError):
+            self.desk.settle_expiry("alchemist", CALL, "612", close_date="2027-01-14", now=after)
+        settled = self.desk.settle_expiry("alchemist", CALL, "612", close_date="2027-01-15", now=after)
         self.assertEqual((settled["intrinsic"], settled["value"], settled["realized_pnl"]), ("12", "2400", "1380"))
         self.assertIn("simulated", settled["label"])
-        self.assertEqual(self.desk.settle_expiry("alchemist", CALL, "650", now=after)["value"], "2400")
+        self.assertEqual(self.desk.settle_expiry("alchemist", CALL, "650", close_date="2027-01-15", now=after)["value"], "2400")
         account = self.desk.account("alchemist")
         self.assertEqual(Decimal(account["cash"]), STARTING_CASH - Decimal("1020") + Decimal("2400"))
         self.assertEqual(Decimal(account["gross_realized_pnl"]), Decimal("1380"))
@@ -270,14 +349,14 @@ class PaperDeskTests(unittest.TestCase):
     def test_worthless_expiry_settles_at_zero(self):
         self.desk.open_trade("alchemist", "p1", trade(1, strike=590, option_type="put"), view(), now=NOW)
         after = datetime(2027, 1, 18, 15, 0, tzinfo=timezone.utc)
-        settled = self.desk.settle_expiry("alchemist", PUT, 600.25, now=after)
+        settled = self.desk.settle_expiry("alchemist", PUT, 600.25, close_date="2027-01-15", now=after)
         self.assertEqual((settled["value"], settled["realized_pnl"]), ("0", "-320"))
         self.assertEqual(self.cash(), STARTING_CASH - Decimal("320"))
-        self.assertIsNone(self.desk.settle_expiry("oracle", PUT, 600, now=after))
+        self.assertIsNone(self.desk.settle_expiry("oracle", PUT, 600, close_date="2027-01-15", now=after))
 
     def test_history_is_append_only(self):
         self.open(1)
-        self.desk.settle_expiry("alchemist", CALL, 590, now=datetime(2027, 1, 16, 15, 0, tzinfo=timezone.utc))
+        self.desk.settle_expiry("alchemist", CALL, 590, close_date="2027-01-15", now=datetime(2027, 1, 16, 15, 0, tzinfo=timezone.utc))
         with sqlite3.connect(self.path) as conn:
             for statement in ("UPDATE paper_moves SET reason='x'", "DELETE FROM paper_moves",
                               "UPDATE paper_settlements SET value='1'", "DELETE FROM paper_settlements"):
