@@ -151,8 +151,10 @@ class _Checker:
         return "ok", f"{count} provider{'s' if count != 1 else ''} serving it. No paid test was sent."
 
 
-def check_connection(key, models, *, http_get=None, http_post=None, now=None):
-    """``models`` maps each slot (seven agents and the witness) to a model id or None."""
+def check_connection(key, models, *, http_get=None, http_post=None, now=None, relay_key_set=True):
+    """``models`` maps each slot (seven agents and the witness) to a model id or None.
+
+    ``relay_key_set`` says whether a RelayAI key is saved; relayai/ models fail without it."""
     if http_get is None or http_post is None:
         import requests
         http_get, http_post = http_get or requests.get, http_post or requests.post
@@ -163,10 +165,22 @@ def check_connection(key, models, *, http_get=None, http_post=None, now=None):
         if model:
             by_model.setdefault(model, []).append(slot_name(slot))
     unset = [slot_name(slot) for slot, model in models.items() if not model]
-    catalog = checker.catalog() if by_model else {}
+    from core.runtime.rehearsal import relay
+    on_openrouter = [model for model in by_model if not relay.is_relay(model)]
+    catalog = checker.catalog() if on_openrouter else {}
 
     def one(model):
         used_by = by_model[model]
+        if relay.is_relay(model):
+            # Never sent to OpenRouter. The RelayAI key row below says whether the key works.
+            if relay.bare(model) not in relay.MODELS:
+                return {"model": model, "used_by": used_by, "kind": "relay", "status": "fail",
+                        "message": "Not a RelayAI model this app knows. Pick one from the list."}
+            if not relay_key_set:
+                return {"model": model, "used_by": used_by, "kind": "relay", "status": "fail",
+                        "message": "No RelayAI key is set. Add it under Model routes."}
+            return {"model": model, "used_by": used_by, "kind": "relay", "status": "ok",
+                    "message": "Runs on RelayAI and uses its allowance. Not counted in dollars."}
         row = catalog.get(model) if catalog is not None else None
         if catalog is not None and row is None:
             return {"model": model, "used_by": used_by, "kind": "unknown", "status": "fail",
@@ -186,7 +200,8 @@ def check_connection(key, models, *, http_get=None, http_post=None, now=None):
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(one, sorted(by_model)))
-    statuses = [key_state["status"]] + [item["status"] for item in results]
+    # With every agent on RelayAI, a missing or refused OpenRouter key stops no one.
+    statuses = ([key_state["status"]] if on_openrouter or not by_model else []) + [item["status"] for item in results]
     agents_unset = [name for name in unset if name != "Witness"]  # The witness's model is optional for now.
     overall = "fail" if "fail" in statuses else "warn" if "warn" in statuses or agents_unset else "ok"
     stamp = (now or (lambda: datetime.now(timezone.utc)))().isoformat()
@@ -289,7 +304,9 @@ def run_pending(settings_dir, *, check=None, now=None, services=None):
     try:
         store = OwnerSettings(settings_dir)
         try:
-            result = (check or check_connection)(store.key(), store.models())
+            from core.runtime.rehearsal.relay import SECRET_SLOT
+            result = (check or check_connection)(store.key(), store.models(),
+                                                 relay_key_set=store.secret(SECRET_SLOT) is not None)
             result = _with_services(result, store, services)
         except Exception as error:  # Always leave an answer; never the key.
             result = {"checked_at": _now_iso(now), "status": "fail", "models": [], "unset": [],

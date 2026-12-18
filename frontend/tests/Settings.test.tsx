@@ -25,6 +25,14 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Settings page', () => {
+  it('offers RelayAI models and its key, and says relay use is not counted in dollars', async () => {
+    vi.mocked(api.getSettings).mockResolvedValue({ ...EMPTY, models: { tempest: 'relayai/gpt-6-luna', siren: 'relayai/not-a-model' } })
+    const { container } = render(<Settings />)
+    expect(await screen.findByText('RelayAI allowance, not counted in dollars')).toBeTruthy()
+    expect(screen.getByText('Not a RelayAI model this app knows')).toBeTruthy()
+    expect(container.querySelector('#openrouter-models option[value="relayai/gpt-6-luna"]')).toBeTruthy()
+    expect(screen.getByText('RelayAI key')).toBeTruthy()
+  })
   it('checks the connection and names the agents and model that failed', async () => {
     const result: api.ConnectionCheck = {
       checked_at: '2026-11-18T14:00:00Z', status: 'fail', free_limits_url: 'https://openrouter.ai/collections/free-models',

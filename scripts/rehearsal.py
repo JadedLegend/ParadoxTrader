@@ -3,7 +3,8 @@
 
 No server, schedule, account feed, broker, or ordinary agent wake is started.
 Actual model calls require a prepared real manifest, --allow-real-models, and
-REHEARSAL_OPENROUTER_API_KEY. Never use a browser key or an ambient Manus key.
+REHEARSAL_OPENROUTER_API_KEY, and relayai/ models REHEARSAL_RELAYAI_API_KEY.
+Never use a browser key or an ambient Manus key.
 """
 import argparse
 from contextlib import ExitStack
@@ -52,7 +53,10 @@ def manifest_for(mode='offline', *, models_file=None, models=None, catalog_file=
     if mode == 'real':
         if bool(catalog_file) == bool(fetch_catalog):
             raise ValueError('real_prepare_requires_one_catalog_source')
-        if fetch_catalog:
+        from core.runtime.rehearsal import relay
+        if fetch_catalog and all(relay.is_relay(model) for model in models.values()):
+            catalog = {'data': []}  # Relay models only: OpenRouter's catalog is not needed.
+        elif fetch_catalog:
             # Public catalog GET only; no authorization header or paid inference.
             import requests
             response = requests.get('https://openrouter.ai/api/v1/models', timeout=20, allow_redirects=False)
@@ -65,6 +69,11 @@ def manifest_for(mode='offline', *, models_file=None, models=None, catalog_file=
             catalog = read_json(catalog_file)
         if isinstance(catalog, dict) and catalog.get('synthetic') is True:
             raise ValueError('synthetic_catalog_not_for_real_prepare')
+        if isinstance(catalog, dict) and isinstance(catalog.get('data'), list):
+            # Relay models join the snapshot with their limits and $0 prices (docs/specs/RELAY_ROUTE.md).
+            catalog = {**catalog, 'data': [row for row in catalog['data']
+                                           if not (isinstance(row, dict) and relay.is_relay(row.get('id')))]
+                       + relay.catalog_rows(models.values())}
     else:
         from core.runtime.rehearsal.examples import synthetic_catalog
         catalog = synthetic_catalog(models)
@@ -164,10 +173,12 @@ def main(argv=None):
         if manifest['mode'] == 'real':
             if not args.allow_real_models:
                 raise ValueError('real_model_session_not_armed')
-            key = os.environ.get('REHEARSAL_OPENROUTER_API_KEY', '')
-            if not key or not key.strip():
+            from core.runtime.rehearsal.relay import keys_ready
+            key = os.environ.get('REHEARSAL_OPENROUTER_API_KEY', '').strip() or None
+            relay_key = os.environ.get('REHEARSAL_RELAYAI_API_KEY', '').strip() or None
+            if not (key or relay_key) or not keys_ready(manifest['agent_models'].values(), key, relay_key):
                 raise ValueError('dedicated_rehearsal_key_missing')
-            transport = OpenRouterTransport(key)
+            transport = OpenRouterTransport(key, relay_key=relay_key)
             result = RehearsalController(store, args.run_id, transport=transport, repo_root=REPO).run(resume=args.command == 'resume')
         else:
             from core.runtime.rehearsal.examples import ScriptedHTTP

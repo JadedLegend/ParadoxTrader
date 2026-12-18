@@ -147,7 +147,7 @@ class CheckHandoffTests(unittest.TestCase):
         self.auth = auth
         self.write = {**auth, "Origin": "http://testserver", "Content-Type": "application/json"}
 
-    def fake_check(self, key, chosen):
+    def fake_check(self, key, chosen, **_):
         self.calls.append((key, chosen["siren"]))
         return {"checked_at": datetime.now(timezone.utc).isoformat(), "status": "ok",
                 "key": {"status": "ok", "message": "fine"}, "models": [], "unset": []}
@@ -188,7 +188,7 @@ class CheckHandoffTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
 
     def test_a_crashing_check_still_leaves_an_answer_and_clears_the_request(self):
-        def broken(key, chosen):
+        def broken(key, chosen, **_):
             raise RuntimeError("boom " + key)
         request_check(self.settings_dir)
         run_pending(self.settings_dir, check=broken)

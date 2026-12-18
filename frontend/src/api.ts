@@ -67,7 +67,7 @@ export interface ConnectionCheck {
   checked_at: string
   status: CheckStatus
   key: { status: CheckStatus; message: string }
-  models: { model: string; used_by: string[]; kind: 'free' | 'paid' | 'unknown'; status: CheckStatus; message: string }[]
+  models: { model: string; used_by: string[]; kind: 'free' | 'paid' | 'unknown' | 'relay'; status: CheckStatus; message: string }[]
   unset: string[]
   free_limits_url: string
   services?: { service: string; group: 'paper' | 'data' | 'news' | 'broker'; status: CheckStatus | 'unset' | 'skipped'; message: string }[]

@@ -24,7 +24,7 @@ function nowLine(view: HeartbeatView) {
   }
   if (reason === 'paused') return { tone: 'warn', text: 'Paused. No one wakes until the heartbeat is resumed.' }
   if (reason.startsWith('clock-only')) return { tone: 'warn', text: 'Clock-only. Wake times are kept, but no one is woken.' }
-  if (reason.includes('key is not set')) return { tone: 'fail', text: 'No one can wake: the OpenRouter key is not set.' }
+  if (reason.includes('key is not set') || reason.startsWith('no model key')) return { tone: 'fail', text: 'No one can wake: no OpenRouter or RelayAI key is set.' }
   if (reason.includes('budget is spent')) return { tone: 'warn', text: "Today's budget is spent. Wakes resume tomorrow." }
   if (reason.startsWith('quiet')) return { tone: 'ok', text: 'Quiet. No more wakes today.' }
   if (reason.startsWith("today's day could not open")) {

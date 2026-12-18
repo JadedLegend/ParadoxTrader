@@ -688,7 +688,7 @@ class HeartbeatTests(unittest.TestCase):
         beat = Heartbeat(self.store, Schedule.from_config({**CONFIG, "mode": "real", "models_file": "/x.json"}),
                          prepare_day=self.prepare_day, run_wake=self.run_wake, now=lambda: self.clock,
                          key_present=lambda: False)
-        self.assertEqual(beat.status()["reason"], "the OpenRouter key is not set")
+        self.assertEqual(beat.status()["reason"], "no model key is set (OpenRouter or RelayAI)")
 
     def test_timer_ticks_every_minute_and_never_catches_up(self):
         timer = (ROOT / "deploy/systemd/paradoxtrader-heartbeat.timer").read_text()
