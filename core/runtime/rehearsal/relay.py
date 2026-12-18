@@ -98,3 +98,17 @@ def catalog_rows(selected):
                      "supported_parameters": ["max_tokens"],
                      "pricing": {"prompt": "0", "completion": "0", "request": "0"}})
     return rows
+
+
+def keys_ready(models, openrouter_key, relay_key):
+    """True when every route the chosen models use has its key.
+
+    ``models`` is an iterable of model ids (None entries are ignored). With no
+    model known yet, either key is enough, as before this route existed.
+    """
+    chosen = [m for m in models if m]
+    if not chosen:
+        return openrouter_key is not None or relay_key is not None
+    if any(is_relay(m) for m in chosen) and relay_key is None:
+        return False
+    return all(is_relay(m) for m in chosen) or openrouter_key is not None

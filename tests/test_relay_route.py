@@ -198,6 +198,82 @@ class RelayCheckTests(unittest.TestCase):
         result = check_connection(None, models, http_get=lambda *a, **k: None, http_post=lambda *a, **k: None)
         self.assertEqual(result["models"][0]["status"], "fail")
 
+    def test_a_relay_model_with_no_relay_key_fails_the_check(self):
+        from core.runtime.openrouter_check import check_connection
+        models = {owner: "relayai/gpt-6-luna" for owner in AGENT_IDS}
+        result = check_connection(None, models, http_get=lambda *a, **k: None,
+                                  http_post=lambda *a, **k: None, relay_key_set=False)
+        self.assertEqual((result["status"], result["models"][0]["status"]), ("fail", "fail"))
+        self.assertIn("No RelayAI key", result["models"][0]["message"])
+
+
+class RelayKeyRouteTests(unittest.TestCase):
+    def test_each_route_in_use_needs_its_own_key(self):
+        mixed = ["relayai/gpt-6-luna", "example/model"]
+        self.assertTrue(relay.keys_ready(mixed, KEY_OR, KEY_RELAY))
+        self.assertFalse(relay.keys_ready(mixed, None, KEY_RELAY))
+        self.assertFalse(relay.keys_ready(mixed, KEY_OR, None))
+        self.assertTrue(relay.keys_ready(["relayai/gpt-6-luna"], None, KEY_RELAY))
+        self.assertFalse(relay.keys_ready(["example/model"], None, KEY_RELAY))
+        self.assertTrue(relay.keys_ready([None], None, KEY_RELAY))  # Nothing chosen yet: either key.
+        self.assertFalse(relay.keys_ready([], None, None))
+
+    def heartbeat_cli(self, folder, models, secrets):
+        import importlib.util
+        import json
+        from core.runtime.owner_settings import OwnerSettings
+        settings = OwnerSettings(Path(folder) / "settings")
+        settings.update({"models": models, **({"secrets": secrets} if secrets else {})})
+        config = Path(folder) / "heartbeat.json"
+        config.write_text(json.dumps({"timezone": "UTC", "active_window": ["09:00", "10:00"],
+                                      "active_interval_minutes": 14, "grace_minutes": 10,
+                                      "daily_budget_usd": "5.00", "mode": "real", "dispatch": "live",
+                                      "settings_dir": str(Path(folder) / "settings")}))
+        spec = importlib.util.spec_from_file_location("heartbeat_cli_relay", REPO / "scripts" / "heartbeat.py")
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        return cli.build(str(Path(folder) / "sessions"), str(config))
+
+    def test_the_relay_key_alone_does_not_wake_openrouter_agents(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict("os.environ", {"REHEARSAL_OPENROUTER_API_KEY": ""}):
+            beat = self.heartbeat_cli(folder, {owner: "example/model" for owner in AGENT_IDS}, {"relayai": KEY_RELAY})
+            self.assertFalse(beat.key_present())
+
+    def test_the_relay_key_alone_wakes_relay_agents(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict("os.environ", {"REHEARSAL_OPENROUTER_API_KEY": ""}):
+            beat = self.heartbeat_cli(folder, {owner: "relayai/gpt-6-luna" for owner in AGENT_IDS},
+                                      {"relayai": KEY_RELAY})
+            self.assertTrue(beat.key_present())
+
+    def test_rehearsal_start_hands_the_relay_key_to_the_transport(self):
+        if str(REPO / "scripts") not in sys.path:
+            sys.path.insert(0, str(REPO / "scripts"))
+        import rehearsal as cli
+        manifest = {"mode": "real", "agent_models": {owner: "relayai/gpt-6-luna" for owner in AGENT_IDS}}
+        made = []
+
+        class Store:
+            def __init__(self, root): pass
+            def get_manifest(self, run_id): return manifest
+
+        class Controller:
+            def __init__(self, store, run_id, transport, repo_root): made.append(transport)
+            def run(self, resume): return {"ok": True}
+
+        env = {"REHEARSAL_OPENROUTER_API_KEY": "", "REHEARSAL_RELAYAI_API_KEY": KEY_RELAY}
+        with patch.dict("os.environ", env), patch("core.runtime.rehearsal.store.RehearsalStore", Store), \
+                patch("core.runtime.rehearsal.controller.RehearsalController", Controller), \
+                patch("builtins.print"):
+            cli.main(["--root", tempfile.gettempdir(), "start", "run-1", "--allow-real-models"])
+        self.assertEqual(made[0]._relay_key, KEY_RELAY)
+        self.assertIsNone(made[0]._api_key)
+        with patch.dict("os.environ", {"REHEARSAL_OPENROUTER_API_KEY": KEY_OR, "REHEARSAL_RELAYAI_API_KEY": ""}), \
+                patch("core.runtime.rehearsal.store.RehearsalStore", Store), \
+                patch("core.runtime.rehearsal.controller.RehearsalController", Controller):
+            with self.assertRaises(ValueError) as caught:
+                cli.main(["--root", tempfile.gettempdir(), "start", "run-1", "--allow-real-models"])
+        self.assertEqual(str(caught.exception), "dedicated_rehearsal_key_missing")
+
 
 class RelaySettingsTests(unittest.TestCase):
     def test_the_relay_key_is_write_only(self):

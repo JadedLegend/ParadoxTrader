@@ -152,8 +152,19 @@ def build(root, config_path):
         given = tuple(settings.data_credentials() or ()) + (None, None)
         return read(symbols, start, end, given[0], given[1], http_get=requests.get)
 
+    def keys_ready():
+        """Each route today's models use has its key (docs/specs/RELAY_ROUTE.md)."""
+        from core.runtime.rehearsal.relay import keys_ready as ready
+        chosen = settings.agent_models() if settings is not None else None
+        if chosen is None and schedule.models_file:
+            try:
+                chosen = cli.selected_models(schedule.models_file)
+            except (OSError, ValueError):
+                chosen = None  # Preparing the day reports an unreadable file itself.
+        return ready((chosen or {}).values(), key(), relay_key())
+
     return Heartbeat(store, schedule, prepare_day=prepare_day, run_wake=run_wake,
-                     settings=settings, key_present=lambda: key() is not None or relay_key() is not None,
+                     settings=settings, key_present=keys_ready,
                      fetch_closes=fetch_closes if settings is not None and schedule.mode == "real" else None)
 
 

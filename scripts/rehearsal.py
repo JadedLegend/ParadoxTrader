@@ -3,7 +3,8 @@
 
 No server, schedule, account feed, broker, or ordinary agent wake is started.
 Actual model calls require a prepared real manifest, --allow-real-models, and
-REHEARSAL_OPENROUTER_API_KEY. Never use a browser key or an ambient Manus key.
+REHEARSAL_OPENROUTER_API_KEY, and relayai/ models REHEARSAL_RELAYAI_API_KEY.
+Never use a browser key or an ambient Manus key.
 """
 import argparse
 from contextlib import ExitStack
@@ -172,10 +173,12 @@ def main(argv=None):
         if manifest['mode'] == 'real':
             if not args.allow_real_models:
                 raise ValueError('real_model_session_not_armed')
-            key = os.environ.get('REHEARSAL_OPENROUTER_API_KEY', '')
-            if not key or not key.strip():
+            from core.runtime.rehearsal.relay import keys_ready
+            key = os.environ.get('REHEARSAL_OPENROUTER_API_KEY', '').strip() or None
+            relay_key = os.environ.get('REHEARSAL_RELAYAI_API_KEY', '').strip() or None
+            if not (key or relay_key) or not keys_ready(manifest['agent_models'].values(), key, relay_key):
                 raise ValueError('dedicated_rehearsal_key_missing')
-            transport = OpenRouterTransport(key)
+            transport = OpenRouterTransport(key, relay_key=relay_key)
             result = RehearsalController(store, args.run_id, transport=transport, repo_root=REPO).run(resume=args.command == 'resume')
         else:
             from core.runtime.rehearsal.examples import ScriptedHTTP

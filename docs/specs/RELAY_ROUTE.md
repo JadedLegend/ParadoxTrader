@@ -49,14 +49,18 @@ put any agent on a relay model from Settings, and switch it back to OpenRouter l
   Making the gate per route is left out on purpose: the owner sets the budget well above OpenRouter's
   spend (free models count $0 too), and one gate is easier to understand.
 - **Connection check.** The Settings check never sends a relay model to OpenRouter. A `relayai/` model
-  shows as a relay model: listed in the table or not, and whether a relay key is set. The data-key checks
+  shows as a relay model: listed in the table or not, and whether a relay key is set. With no relay key the
+  row fails, so the check never says "everything answered" when no one could wake. The data-key checks
   gain one free row: `GET /v1/models` with the relay key, which says if the key works without spending.
 - **Keys.** A new write-only Settings slot `relayai` in the existing `SECRET_SLOTS` storage. The heartbeat
   reads it only to send relay requests. Like the other keys, Settings shows only whether it is set and its
   last four characters; the key itself never reaches the browser, logs, run data or error text. Saving it
   starts nothing.
-- **Either key is enough.** The heartbeat starts with whichever keys are set. A wake whose route has no key
-  fails before anything is reserved or sent, with `route_key_missing`, and the other agents carry on.
+- **Each route needs its own key.** Before a live tick, the heartbeat checks that every route today's chosen
+  models use has its key; with no model chosen yet, either key is enough. If a key goes missing mid-day, a
+  wake on that route fails before anything is reserved or sent, with `route_key_missing`, and the other
+  agents carry on. The rehearsal command line reads `REHEARSAL_RELAYAI_API_KEY` beside
+  `REHEARSAL_OPENROUTER_API_KEY` and applies the same rule to the frozen run's models.
 
 ## Tests (offline)
 
@@ -69,7 +73,9 @@ put any agent on a relay model from Settings, and switch it back to OpenRouter l
 - Settings stores and masks the `relayai` key like the other write-only keys; neither key appears in a
   request record, failure code or check result.
 - A relay-only prepare makes no OpenRouter catalog request; a mixed one freezes both kinds of row.
-- The connection check reports a relay model without calling OpenRouter.
+- The connection check reports a relay model without calling OpenRouter, and fails it with no relay key.
+- A live tick refuses OpenRouter models when only the relay key is set, and starts relay models with it.
+- The rehearsal command line hands the relay key to the transport and refuses a relay run without it.
 - The dashboard's model list offers the relay models, and its Settings client accepts the relay check row.
 
 ## Not in this phase
