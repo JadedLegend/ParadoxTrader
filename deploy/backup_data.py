@@ -10,7 +10,7 @@ folders left behind by an interrupted run are removed at the start of the next
 run. All SQLite handles are closed explicitly.
 
 Usage:
-  python3 deploy/backup_data.py --source /var/lib/paradoxtrader --dest /var/backups/paradoxtrader --keep 14
+  python3 deploy/backup_data.py --source /var/lib/paradoxtrader --dest /var/backups/paradoxtrader --keep 5
 """
 import argparse
 import os
@@ -97,7 +97,7 @@ def prune(dest, keep, *, protect=None):
     return removed
 
 
-def run_backup(source, dest, *, keep=14, now=None):
+def run_backup(source, dest, *, keep=5, now=None):
     source, dest = Path(source), Path(dest)
     if not source.is_dir():
         raise FileNotFoundError(f"source_missing: {source}")
@@ -139,7 +139,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Consistent local SQLite backups")
     parser.add_argument("--source", default="/var/lib/paradoxtrader")
     parser.add_argument("--dest", default="/var/backups/paradoxtrader")
-    parser.add_argument("--keep", type=int, default=14)
+    parser.add_argument("--keep", type=int, default=5)  # Each copy is ~3 GB; 14 filled the 48 GB disk.
     args = parser.parse_args(argv)
     try:
         result = run_backup(args.source, args.dest, keep=args.keep)
