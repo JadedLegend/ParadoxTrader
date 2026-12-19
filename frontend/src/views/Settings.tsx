@@ -20,7 +20,7 @@ const SECRET_GROUPS: { id: string; title: string; help: string; items: SecretIte
   { id: 'data', title: 'Market data', help: 'For prices, fundamentals and filings.',
     items: [entry('public_com', 'Public.com', '', 'For market data. Nothing here places orders.'), entry('alphavantage', 'Alpha Vantage'),
       entry('fmp', 'Financial Modeling Prep'), entry('bigdata', 'Bigdata.com'), entry('massive', 'Massive.com'),
-      entry('unusual_whales', 'Unusual Whales API token'), entry('eodhd', 'EODHD API token')] },
+      entry('eodhd', 'EODHD API token')] },
   { id: 'social', title: 'News, search and social', help: 'For reading the wider conversation.',
     items: [entry('brave_search', 'Brave Search API'),
       entry('redditapis_token', 'Reddit API token (redditapis.com)', '', 'From redditapis.com. About $0.0015 per read; the window reads your subreddits at most every two hours.'),

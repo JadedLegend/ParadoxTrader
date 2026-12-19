@@ -4,7 +4,7 @@ Runs with the OpenRouter check in the networked check service. Every check
 is one small read-only request:
 
 - Alpaca (each agent's paper key): the paper account endpoint. Never orders.
-- Alpha Vantage, FMP, Massive, Unusual Whales: one quote or ticker-info read
+- Alpha Vantage, FMP, Massive: one quote or ticker-info read
   for SPY. Alpha Vantage's free plan allows 25 such reads a day.
 - EODHD: the user endpoint (no data read).
 - Brave Search: one search with one result; it uses one query of the plan.
@@ -133,8 +133,6 @@ def check_services(secret, *, http_get, http_post):
                params=lambda v: {"symbol": "SPY", "apikey": v}, ok=has_data),
         simple("Massive", "data", "massive", "https://api.massive.com/v3/reference/tickers/SPY",
                params=lambda v: {"apiKey": v}, ok=has_data),
-        simple("Unusual Whales", "data", "unusual_whales", "https://api.unusualwhales.com/api/stock/SPY/info",
-               headers=lambda v: {"Authorization": "Bearer " + v, "Accept": "application/json"}, ok=has_data),
         simple("EODHD", "data", "eodhd", "https://eodhd.com/api/user",
                params=lambda v: {"api_token": v, "fmt": "json"}, ok=has_data),
         simple("Brave Search", "news", "brave_search", "https://api.search.brave.com/res/v1/web/search",
