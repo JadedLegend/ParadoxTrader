@@ -47,6 +47,10 @@ The backup only reads the schedule and the record; it never changes them.
   one.
 - **Low disk:** if less than 8 GB would be free after a copy, the backup stops
   before copying and says so, rather than failing halfway like on 2026-12-19.
+  It still adds a record line and updates the summary with the free space and
+  the reason it stopped, so the Heartbeat page shows the warning.
+- **Any other failure** (a copy that fails its check, say) is recorded the
+  same way, so the page never shows an old "healthy" line after a failed run.
 
 ## The record
 
