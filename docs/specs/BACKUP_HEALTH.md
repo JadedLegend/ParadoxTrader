@@ -13,7 +13,8 @@ gone.
 
 ## What each backup run does
 
-1. Copies every database and checks each copy is intact (this already happens).
+1. Copies every database and checks each copy is intact (this already happens),
+   unless the low-disk rule below stops it first.
 2. Checks the system's health since the previous copy (see below).
 3. Writes a record for the new copy: when it was made, its size, how many
    databases it holds, healthy or not, and the reasons if not.
