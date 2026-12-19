@@ -364,7 +364,8 @@ export default function Settings() {
         {SECRET_GROUPS.map(group => {
           const routes = group.id === 'routes'
           const count = group.items.filter(item => settings.secrets?.[item.id]?.set).length + (routes && settings.key.set ? 1 : 0)
-          return <details className="settings-group" key={group.id}>
+          // Model routes stays open, so a missing model key is seen without opening anything.
+          return <details className="settings-group" key={group.id} open={routes || undefined}>
           <summary><span className="settings-group-title">{group.title}</span>
             <span className="settings-note">{count} of {group.items.length + (routes ? 1 : 0)} set</span></summary>
           <p className="settings-note">{group.help}</p>

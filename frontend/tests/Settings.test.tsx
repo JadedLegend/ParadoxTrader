@@ -160,6 +160,7 @@ describe('Settings page', () => {
     expect(field.type).toBe('password')
     // It sits in Model routes, beside the RelayAI key.
     expect(field.closest('details')?.querySelector('#secret-relayai')).toBeTruthy()
+    expect(field.closest('details')?.open).toBe(true)  // Open from the start, so its warning is seen.
     fireEvent.change(field, { target: { value: key } })
     fireEvent.click(screen.getByRole('button', { name: 'Save OpenRouter key' }))
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ openrouter_key: key }))
