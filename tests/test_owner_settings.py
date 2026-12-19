@@ -71,6 +71,17 @@ class OwnerSettingsTests(unittest.TestCase):
         with closing(self.settings._db()) as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM pending_credentials").fetchone()[0], 0)
 
+    def test_a_removed_service_key_that_cannot_be_deleted_is_logged_not_raised(self):
+        self.settings.update({"daily_budget_usd": "1.00"})
+        stale = self.settings.directory / "secrets" / "unusual_whales"
+        stale.parent.mkdir(parents=True, exist_ok=True)
+        stale.write_text("old-whales-key-123")
+        with patch.object(Path, "unlink", side_effect=PermissionError("denied")), \
+                self.assertLogs("core.runtime.owner_settings", "WARNING") as logs:
+            self.assertEqual(self.settings.read()["daily_budget_usd"], "1.00")
+        self.assertIn("unusual_whales", logs.output[0])
+        self.assertNotIn("old-whales-key-123", logs.output[0])
+
     def test_one_change_at_a_time_keeps_everything_else(self):
         self.settings.update({"models": SEVEN, "daily_budget_usd": "1.00"})
         self.settings.update({"models": {"shadow": "openai/gpt-6"}})

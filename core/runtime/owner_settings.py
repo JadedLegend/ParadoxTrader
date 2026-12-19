@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -35,6 +36,8 @@ except ImportError:  # Windows dev previews only; the server is Linux.
     fcntl = None
 
 from core.usage.pricing import validate_model
+
+logger = logging.getLogger(__name__)
 
 AGENTS = ("tempest", "siren", "alchemist", "weaver", "oracle", "shadow", "paradox_hunter")
 MODEL_SLOTS = AGENTS + ("witness",)  # The witness's model is used once it writes prose.
@@ -169,8 +172,10 @@ class OwnerSettings:
                     stale = self._check(self.directory / "secrets" / slot)
                     if stale.exists():
                         stale.unlink()
-                except (OSError, SettingsError):
-                    pass  # Never break the page; it is retried next time.
+                except (OSError, SettingsError) as error:
+                    # Never break the page; it is retried next time. The file's contents are never logged.
+                    logger.warning("Removed service %s: its old key file could not be deleted (%s)",
+                                   slot, type(error).__name__)
             for operation in conn.execute("SELECT * FROM pending_credentials").fetchall():
                 field = operation["field"]
                 if operation["attempted"] == 0:
