@@ -21,13 +21,20 @@ gone.
 
 ## Healthy means
 
-Since the previous copy, the heartbeat's own record of wakes shows:
+The backup compares the saved wake schedule with the heartbeat's record of
+wakes, for the time since the previous copy:
 
-- no day that failed to open, and
-- at least one wake that finished, if any wakes were due. A weekend or holiday
-  with no wakes due counts as healthy.
+- every wake that was due has an entry in the record. A stopped heartbeat or a
+  down server writes nothing, so its wakes show up as missing;
+- no wake is marked missed; and
+- at least one wake finished.
 
-The backup only reads that record; it never changes it.
+The schedule has wakes every day, weekends included, so silence is never
+counted as a quiet day. The heartbeat's note of a day that failed to open is
+not used: it is wiped once the day opens, so a bad morning would leave no
+trace. Missing and missed wakes are the lasting signal.
+
+The backup only reads the schedule and the record; it never changes them.
 
 ## Rules for deleting
 
@@ -73,3 +80,6 @@ copies are held or the disk is low, the line also appears under "Needs a look".
   least one wake finished"?
 - Should one failed wake out of many count as unhealthy, or only when most
   fail?
+- A deliberate pause or a spent budget also leaves wakes undone. This plan
+  counts that as unhealthy, so old copies are held (the safe side). Is that
+  wanted, or should a pause the owner set be exempt?
