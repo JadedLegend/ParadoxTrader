@@ -44,6 +44,8 @@ MAX_BUDGET_USD = Decimal("100")
 _GENERIC = re.compile(r"[\x21-\x7e]{8,512}")  # Printable, no spaces.
 _ALPACA_KEY_ID = re.compile(r"PK[A-Z0-9]{8,40}")  # Paper keys only (live keys start with AK).
 _ALPACA_SECRET = re.compile(r"[A-Za-z0-9/+=]{20,100}")
+# Services that were removed. Their stored keys are deleted the next time settings open.
+RETIRED_SLOTS = ("unusual_whales",)
 SECRET_SLOTS = {
     # One Alpaca paper account per agent.
     **{f"alpaca_{agent}_{part}": pattern for agent in AGENTS
@@ -161,6 +163,14 @@ class OwnerSettings:
     def _recover_credentials(self, conn):
         # Intent contains only metadata and a digest, never the credential itself.
         with conn:
+            for slot in RETIRED_SLOTS:
+                conn.execute("DELETE FROM pending_credentials WHERE field=?", ("secret." + slot,))
+                try:
+                    stale = self._check(self.directory / "secrets" / slot)
+                    if stale.exists():
+                        stale.unlink()
+                except (OSError, SettingsError):
+                    pass  # Never break the page; it is retried next time.
             for operation in conn.execute("SELECT * FROM pending_credentials").fetchall():
                 field = operation["field"]
                 if operation["attempted"] == 0:
