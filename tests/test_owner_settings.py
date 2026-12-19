@@ -2,6 +2,7 @@
 and the dashboard gateway's single protected write."""
 import base64
 import json
+from contextlib import closing
 import os
 from pathlib import Path
 import sqlite3
@@ -55,6 +56,20 @@ class OwnerSettingsTests(unittest.TestCase):
         self.settings.update({"openrouter_key": ""})
         self.assertIsNone(self.settings.key())
         self.assertFalse(path.exists())
+
+    def test_a_removed_service_key_is_deleted_when_settings_open(self):
+        self.settings.update({"daily_budget_usd": "1.00"})
+        stale = self.settings.directory / "secrets" / "unusual_whales"
+        stale.parent.mkdir(parents=True, exist_ok=True)
+        stale.write_text("old-whales-key-123")
+        with closing(self.settings._db()) as conn:
+            conn.execute("INSERT INTO pending_credentials(field,change_id,changed_at,value,digest,attempted) "
+                         "VALUES ('secret.unusual_whales','c','t','\"x\"','d',1)")
+            conn.commit()
+        self.settings.read()
+        self.assertFalse(stale.exists())
+        with closing(self.settings._db()) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM pending_credentials").fetchone()[0], 0)
 
     def test_one_change_at_a_time_keeps_everything_else(self):
         self.settings.update({"models": SEVEN, "daily_budget_usd": "1.00"})
@@ -194,7 +209,8 @@ class SecretSlotTests(unittest.TestCase):
         for agent in AGENTS:
             self.assertIn(f"alpaca_{agent}_key_id", SECRET_SLOTS)
             self.assertIn(f"alpaca_{agent}_secret", SECRET_SLOTS)
-        for slot in ("massive", "unusual_whales", "eodhd", "brave_search", "redditapis_token",
+        self.assertNotIn("unusual_whales", SECRET_SLOTS)
+        for slot in ("massive", "eodhd", "brave_search", "redditapis_token",
                      "x_bearer_token", "etoro_api_key", "etoro_user_key", "signalstack_webhook"):
             self.assertIn(slot, SECRET_SLOTS)
         self.settings.update({"secrets": {"alpaca_siren_key_id": "PKSIREN123456789",

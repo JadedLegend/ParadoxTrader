@@ -10,7 +10,7 @@ from core.runtime.service_check import check_services
 
 PK, SECRET = "PK" + "B" * 18, "S" * 40
 SAVED = {"alpaca_tempest_key_id": PK, "alpaca_tempest_secret": SECRET, "alpaca_siren_key_id": PK,
-         "alphavantage": "AVKEY12345", "fmp": "F" * 20, "massive": "massivekey1", "unusual_whales": "uwkey12345",
+         "alphavantage": "AVKEY12345", "fmp": "F" * 20, "massive": "massivekey1",
          "eodhd": "eodkey12345", "brave_search": "bravekey123", "x_bearer_token": "xbearer123456",
          "redditapis_token": "redditapistoken1",
          "signalstack_webhook": "https://app.signalstack.com/hook/abc123", "public_com": "publickey1",
@@ -60,7 +60,7 @@ class ServiceCheckTests(unittest.TestCase):
     def test_each_saved_key_gets_one_read_only_check(self):
         http = Scripted()
         rows = self.run_check(http)
-        for name in ("Alpaca paper: Tempest", "Alpha Vantage", "FMP", "Massive", "Unusual Whales", "EODHD",
+        for name in ("Alpaca paper: Tempest", "Alpha Vantage", "FMP", "Massive", "EODHD",
                      "Brave Search", "Reddit", "X"):
             self.assertEqual(rows[name]["status"], "ok", name)
         self.assertEqual(rows["Alpaca paper: Siren"]["status"], "unset")  # Half a pair is never sent.

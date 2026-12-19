@@ -9,7 +9,7 @@ const CATALOG_URL = 'https://openrouter.ai/api/v1/models'
 interface SecretItem { id: string; name: string; placeholder: string; note: string }
 const entry = (id: string, name: string, placeholder = '', note = ''): SecretItem => ({ id, name, placeholder, note })
 const SECRET_GROUPS: { id: string; title: string; help: string; items: SecretItem[] }[] = [
-  { id: 'routes', title: 'Model routes', help: 'A second way for agents to reach a model, beside OpenRouter.',
+  { id: 'routes', title: 'Model routes', help: 'The keys the agents use to reach their models.',
     items: [entry('relayai', 'RelayAI key', '', 'For agents whose model starts with relayai/. Uses your RelayAI allowance, which is not counted in dollars.')] },
   { id: 'alpaca', title: 'Paper trading: one Alpaca account per agent',
     help: 'Paper-trading keys only. Live keys (AK...) are refused.',
@@ -20,7 +20,7 @@ const SECRET_GROUPS: { id: string; title: string; help: string; items: SecretIte
   { id: 'data', title: 'Market data', help: 'For prices, fundamentals and filings.',
     items: [entry('public_com', 'Public.com', '', 'For market data. Nothing here places orders.'), entry('alphavantage', 'Alpha Vantage'),
       entry('fmp', 'Financial Modeling Prep'), entry('bigdata', 'Bigdata.com'), entry('massive', 'Massive.com'),
-      entry('unusual_whales', 'Unusual Whales API token'), entry('eodhd', 'EODHD API token')] },
+      entry('eodhd', 'EODHD API token')] },
   { id: 'social', title: 'News, search and social', help: 'For reading the wider conversation.',
     items: [entry('brave_search', 'Brave Search API'),
       entry('redditapis_token', 'Reddit API token (redditapis.com)', '', 'From redditapis.com. About $0.0015 per read; the window reads your subreddits at most every two hours.'),
@@ -228,44 +228,21 @@ export default function Settings() {
         </button>
       </section>
 
-      <div className="grid-2 mb-16">
-        <section className="card" aria-labelledby="settings-budget">
-          <h2 className="card-title" id="settings-budget">Daily budget</h2>
-          <div className="input-group">
-            <label className="input-label" htmlFor="daily-budget">US dollars per day, for all seven together</label>
-            <div className="flex gap-8">
-              <input id="daily-budget" className="input" type="number" inputMode="decimal" min="0" max="100" step="0.01"
-                value={budget} placeholder="Not set" onChange={event => setBudget(event.target.value)} />
-              <button className="btn btn-primary" disabled={saving !== null || !budget || budget === settings.daily_budget_usd}
-                onClick={() => save('budget', { daily_budget_usd: Number(budget).toFixed(2) }, 'Daily budget saved.')}>
-                {saving === 'budget' ? 'Saving...' : 'Save'}
-              </button>
-            </div>
+    <section className="card mb-16" aria-labelledby="settings-budget">
+        <h2 className="card-title" id="settings-budget">Daily budget</h2>
+        <div className="input-group">
+          <label className="input-label" htmlFor="daily-budget">US dollars per day, for all seven together</label>
+          <div className="flex gap-8">
+            <input id="daily-budget" className="input" type="number" inputMode="decimal" min="0" max="100" step="0.01"
+              value={budget} placeholder="Not set" onChange={event => setBudget(event.target.value)} />
+            <button className="btn btn-primary" disabled={saving !== null || !budget || budget === settings.daily_budget_usd}
+              onClick={() => save('budget', { daily_budget_usd: Number(budget).toFixed(2) }, 'Daily budget saved.')}>
+              {saving === 'budget' ? 'Saving...' : 'Save'}
+            </button>
           </div>
-          <p className="settings-note">Lowering it applies at once. Raising it applies from the next wake. The agents stop for the day when it is spent.</p>
-        </section>
-
-        <section className="card" aria-labelledby="settings-key">
-          <h2 className="card-title" id="settings-key">OpenRouter key</h2>
-          <p className="settings-key-status">{settings.key.set ? <>Set, ends in <code>…{settings.key.ends_with}</code></> : 'Not set: the agents cannot wake with real models.'}</p>
-          <div className="input-group">
-            <label className="input-label" htmlFor="openrouter-key">{settings.key.set ? 'Replace the key' : 'Add a key'}</label>
-            <div className="flex gap-8">
-              <input id="openrouter-key" className="input" type="password" autoComplete="off" spellCheck={false}
-                value={key} placeholder="sk-or-..." onChange={event => setKey(event.target.value)} />
-              <button className="btn btn-primary" disabled={saving !== null || !key.trim()}
-                onClick={() => save('key', { openrouter_key: key.trim() }, 'Key saved. It is stored on the server and never shown again.')}>
-                {saving === 'key' ? 'Saving...' : 'Save key'}
-              </button>
-            </div>
-          </div>
-          {settings.key.set && <button className="btn btn-ghost" disabled={saving !== null}
-            onClick={() => { if (window.confirm('Remove the OpenRouter key? Real wakes stop until a new key is saved.')) void save('remove', { openrouter_key: '' }, 'Key removed. Real wakes are off until a new key is saved.') }}>
-            Remove key
-          </button>}
-          <p className="settings-note">Stored only on your server, readable by the agents' service. This page never receives it back.</p>
-        </section>
-      </div>
+        </div>
+        <p className="settings-note">Lowering it applies at once. Raising it applies from the next wake. The agents stop for the day when it is spent.</p>
+      </section>
 
       <section className="card mb-16" aria-labelledby="settings-market">
         <h2 className="card-title" id="settings-market">Market window</h2>
@@ -385,12 +362,33 @@ export default function Settings() {
         <h2 className="card-title" id="settings-secrets">Data and broker keys</h2>
         <p className="settings-help">Stored on your server for the market-data and paper-trading steps. Nothing uses them yet, and like the OpenRouter key they are never shown again.</p>
         {SECRET_GROUPS.map(group => {
-          const count = group.items.filter(item => settings.secrets?.[item.id]?.set).length
-          return <details className="settings-group" key={group.id}>
+          const routes = group.id === 'routes'
+          const count = group.items.filter(item => settings.secrets?.[item.id]?.set).length + (routes && settings.key.set ? 1 : 0)
+          // Model routes stays open, so a missing model key is seen without opening anything.
+          return <details className="settings-group" key={group.id} open={routes || undefined}>
           <summary><span className="settings-group-title">{group.title}</span>
-            <span className="settings-note">{count} of {group.items.length} set</span></summary>
+            <span className="settings-note">{count} of {group.items.length + (routes ? 1 : 0)} set</span></summary>
           <p className="settings-note">{group.help}</p>
         <div className="settings-secrets">
+          {routes && <form className="input-group settings-secret" onSubmit={event => {
+            event.preventDefault()
+            if (key.trim()) void save('key', { openrouter_key: key.trim() }, 'Key saved. It is stored on the server and never shown again.')
+          }}>
+            <label className="input-label" htmlFor="openrouter-key">OpenRouter key</label>
+            <span className="settings-note">{settings.key.set ? <>Set, ends in <code>…{settings.key.ends_with}</code></> : 'Not set: the agents cannot wake with real models.'}</span>
+            <div className="flex gap-8">
+              <input id="openrouter-key" className="input" type="password" autoComplete="off" spellCheck={false}
+                value={key} placeholder="sk-or-..." onChange={event => setKey(event.target.value)} />
+              <button type="submit" className="btn btn-primary" disabled={saving !== null || !key.trim()} aria-label="Save OpenRouter key">
+                {saving === 'key' ? 'Saving...' : 'Save'}
+              </button>
+              {settings.key.set && <button type="button" className="btn btn-ghost" disabled={saving !== null} aria-label="Remove OpenRouter key"
+                onClick={() => { if (window.confirm('Remove the OpenRouter key? Real wakes stop until a new key is saved.')) void save('remove', { openrouter_key: '' }, 'Key removed. Real wakes are off until a new key is saved.') }}>
+                Remove
+              </button>}
+            </div>
+            <span className="settings-note">For agents whose model does not start with relayai/.</span>
+          </form>}
           {group.items.map(item => {
             const state = settings.secrets?.[item.id]
             const draft = secretDrafts[item.id] ?? ''

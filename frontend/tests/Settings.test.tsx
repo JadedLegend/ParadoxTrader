@@ -156,13 +156,16 @@ describe('Settings page', () => {
     const key = 'sk-or-v1-' + 'abcd1234'.repeat(8)
     vi.mocked(api.saveSettings).mockResolvedValue({ ...EMPTY, key: { set: true, ends_with: '1234' } })
     render(<Settings />)
-    const field = await screen.findByLabelText('Add a key') as HTMLInputElement
+    const field = await screen.findByLabelText('OpenRouter key') as HTMLInputElement
     expect(field.type).toBe('password')
+    // It sits in Model routes, beside the RelayAI key.
+    expect(field.closest('details')?.querySelector('#secret-relayai')).toBeTruthy()
+    expect(field.closest('details')?.open).toBe(true)  // Open from the start, so its warning is seen.
     fireEvent.change(field, { target: { value: key } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save key' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save OpenRouter key' }))
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ openrouter_key: key }))
     expect(await screen.findByText('…1234')).toBeTruthy()
-    expect((screen.getByLabelText('Replace the key') as HTMLInputElement).value).toBe('')
+    expect((screen.getByLabelText('OpenRouter key') as HTMLInputElement).value).toBe('')
     expect(document.body.textContent).not.toContain(key)
   })
 
@@ -181,7 +184,7 @@ describe('Settings page', () => {
     expect(screen.getByText(/Live keys .AK.... are refused/)).toBeTruthy()
     expect(screen.getByLabelText('Shadow: key ID')).toBeTruthy()
     expect(screen.getByLabelText('SignalStack webhook')).toBeTruthy()
-    expect(screen.getByLabelText('Unusual Whales API token')).toBeTruthy()
+    expect(screen.queryByLabelText('Unusual Whales API token')).toBeNull()
     expect(screen.getByLabelText('EODHD API token')).toBeTruthy()
     expect(screen.getByText('Brokers and signal routes')).toBeTruthy()
   })
